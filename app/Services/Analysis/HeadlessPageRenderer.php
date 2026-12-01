@@ -136,6 +136,9 @@ class HeadlessPageRenderer
         if (!preg_match('#^https?://#i', $url)) {
             return null;
         }
+        // Browsershot::url() бросает «not a valid URL» на «ёлочках»/пробелах/кириллице (snab-lift «strelka», 01.12.2026) —
+        // кодируем символы, уже закодированное не трогаем.
+        $url = (string) preg_replace_callback('~[^\x21-\x7E]|["<>\\\\^`{|}]~u', fn ($m) => rawurlencode($m[0]), $url);
 
         $home = $this->prepareHome();
         if ($home === null) {
@@ -148,7 +151,14 @@ class HeadlessPageRenderer
         $_SERVER['HOME'] = $home;
         $_ENV['HOME'] = $home;
 
-        $browsershot = Browsershot::url($url)
+        try {
+            $browsershot = Browsershot::url($url);
+        } catch (\Throwable $e) {
+            $this->logFailure('boot', $url, $e);
+
+            return null;
+        }
+        $browsershot
             ->setChromePath($this->chromePath)
             ->noSandbox()
             ->setOption('args', [

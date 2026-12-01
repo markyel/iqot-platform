@@ -88,7 +88,10 @@ class IndexSitePagesJob implements ShouldQueue
                 return;
             }
             $pages = DB::table('mp_site_pages')->whereIn('id', $this->pageIds)->get(['id', 'url']);
+            $renderFails = 0;
             foreach ($pages as $page) {
+                // Адреса из sitemap бывают с «ёлочками»/пробелами — браузер их не принимает (snab-lift «strelka», 01.12.2026).
+                $url = \App\Services\Monitoring\Discovery\CatalogCrawler::encodeUrl((string) $page->url);
                 if (time() - $started > self::TIME_BUDGET) {
                     $continue = true;
                     break;
@@ -102,7 +105,7 @@ class IndexSitePagesJob implements ShouldQueue
                 }
                 $res = null;
                 while (time() - $started <= self::TIME_BUDGET) {
-                    $res = $fetcher->fetch($page->url, ['egress' => $channel, 'rate_ms' => (int) $site->rate_limit_ms, 'max_bytes' => 800_000]);
+                    $res = $fetcher->fetch($url, ['egress' => $channel, 'rate_ms' => (int) $site->rate_limit_ms, 'max_bytes' => 800_000]);
                     if (!$res->deferred()) {
                         break;
                     }
@@ -132,11 +135,24 @@ class IndexSitePagesJob implements ShouldQueue
                     if (!$governor->available('fetch_index_headless')) {
                         break; // квота браузера вышла — страница остаётся в очереди на завтра
                     }
-                    $html = $headless->renderHtml($page->url, $channel['proxy'] ?? null);
+                    try {
+                        $html = $headless->renderHtml($url, $channel['proxy'] ?? null);
+                    } catch (\Throwable $e) {
+                        $html = null;
+                    }
                     $governor->record('fetch_index_headless', 1, 0.0);
                     if ($html === null) {
-                        break; // сбой браузера — не помечаем страницу загруженной
+                        // Сбой на одной странице не должен стопорить сайт: раньше страница оставалась первой в очереди,
+                        // и сайт стоял (snab-lift с 28.11). Страницу считаем загруженной без данных (повтор — при
+                        // плановом обновлении); три сбоя подряд — браузер сломан, стоп.
+                        if (++$renderFails >= 3) {
+                            break;
+                        }
+                        DB::table('mp_site_pages')->where('id', $page->id)->update(['fetched_at' => now(), 'http_status' => $res->status ?: null, 'index_queued_at' => null]);
+                        $done[] = $page->id;
+                        continue;
                     }
+                    $renderFails = 0;
                 }
 
                 $update = ['fetched_at' => now(), 'http_status' => $res->status ?: null, 'index_queued_at' => null];
