@@ -1,183 +1,267 @@
 <!DOCTYPE html>
 <html lang="ru">
 <head>
-    <meta charset="UTF-8">
-    <title>Отчет по заявке {{ $r->request_number }}</title>
-    {{-- Макет как у отчётов до 10.2026 (n8n): шапка со сводкой, сводная таблица, детальные предложения, профили поставщиков. --}}
-    <style>
-        * { margin: 0; padding: 0; }
-        @page { margin: 30px 38px; }
-        body { font-family: 'DejaVu Sans Condensed', 'DejaVu Sans', Arial, sans-serif; font-size: 8.5pt; color: #1f2937; }
-        .head { text-align: center; padding-bottom: 6px; border-bottom: 2px solid #2b5ea7; margin-bottom: 10px; }
-        .head h1 { font-size: 15pt; color: #2b5ea7; font-weight: bold; }
-        .logo { display: inline-block; width: 11px; height: 11px; border: 3px solid #2b5ea7; border-radius: 9px; margin-right: 6px; }
-        .head .sub { color: #6b7280; font-size: 7.5pt; margin-top: 2px; }
-        table { width: 100%; border-collapse: collapse; }
-        .info td { border: 1px solid #e5e7eb; background: #f5f7fa; padding: 5px 8px; width: 33%; }
-        .info b { color: #2b5ea7; }
-        .bar { background: #2b5ea7; color: #fff; font-size: 10.5pt; font-weight: bold; padding: 6px 9px; margin: 12px 0 0; }
-        .grid th { background: #2b5ea7; color: #fff; font-size: 7pt; text-align: left; padding: 4px 5px; }
-        .grid td { border-bottom: 1px solid #e5e7eb; padding: 4px 5px; vertical-align: top; }
-        .grid tr.odd td { background: #f8fafc; }
-        .num { text-align: right; white-space: nowrap; }
-        .blue { color: #2b5ea7; font-weight: bold; }
-        .muted { color: #6b7280; }
-        .pos { margin-top: 10px; page-break-inside: avoid; }
-        .pos-title { border-left: 4px solid #2b5ea7; background: #eef3fb; color: #1e3a6e; font-size: 9.5pt; font-weight: bold; padding: 5px 8px; }
-        .pos-meta { color: #6b7280; font-size: 7pt; padding: 3px 0 3px 2px; }
-        .offers th { background: #eef3fb; color: #2b5ea7; font-size: 7pt; text-align: left; padding: 3px 5px; border-bottom: 1px solid #c9d6ea; }
-        .offers td { border-bottom: 1px solid #edf0f4; padding: 3px 5px; vertical-align: top; }
-        .offers tr.best td { background: #e6f4ea; }
-        .sup { color: #2b5ea7; font-weight: bold; }
-        .badge { display: inline-block; font-size: 6pt; padding: 1px 4px; border-radius: 3px; color: #fff; }
-        .b-best { background: #2e9e4f; }
-        .b-yes { background: #2e9e4f; }
-        .b-no { background: #e0a800; }
-        .note { font-size: 7pt; color: #374151; }
-        .none { color: #9ca3af; padding: 4px 6px; }
-        .card { border-left: 3px solid #2b5ea7; background: #f5f7fa; padding: 5px 8px; margin-top: 6px; page-break-inside: avoid; }
-        .card td { padding: 0; vertical-align: top; }
-        .foot { margin-top: 14px; border-top: 1px solid #e5e7eb; padding-top: 5px; text-align: center; color: #6b7280; font-size: 7pt; }
-        .page-break { page-break-before: always; }
-    </style>
+<meta charset="UTF-8">
+<title>Отчёт по заявке {{ $d['number'] }}</title>
+{{-- Макет 12.2026 (дизайн-артефакт «Отчёт по запросу цен», одобрен владельцем). Данные — RequestReportData::build. --}}
+@php
+    use App\Services\Reports\RequestReportData as D;
+    $nb = D::NB;
+    $font = fn (int $w) => str_replace('\\', '/', resource_path("fonts/golos/GolosText-{$w}.ttf"));
+    $logo = 'data:image/svg+xml;base64,' . base64_encode((string) @file_get_contents(resource_path('images/report-logo.svg')));
+    $t = $d['t'];
+    $fmtDt = fn ($dt) => $dt ? $dt->format('d.m.Y') : '—';
+    $vatChip = function (?bool $v, string $extra = '') { [$c, $txt] = D::vat($v); return '<span class="chip ' . $c . '"' . ($extra ? ' style="' . $extra . '"' : '') . '>' . $txt . '</span>'; };
+    $ap = fn (array $o) => $o['fx'] && $o['rate'] !== null ? '≈' . D::NB : '';
+    $priceOf = fn (array $o) => $o['rub'] !== null ? $ap($o) . D::money($o['rub']) : D::money($o['orig'], $o['cur']);
+    $sumOf = fn (array $o) => $o['rub'] !== null ? $ap($o) . D::money($o['sum']) : D::money($o['sum'], $o['cur']);
+    $meta = function (array $p, bool $withQty = false) use ($nb) {
+        $parts = array_filter([$p['brand'], $p['article'] !== '' ? 'арт.' . $nb . $p['article'] : '']);
+        if ($withQty) { $parts[] = D::qty($p['qty'], $p['unit']); }
+        return implode('  ·  ', $parts);
+    };
+    $cntTxt = fn (int $c) => $c . ' ' . D::plural($c, 'предложение', 'предложения', 'предложений');
+    $askedTxt = $d['asked'] . ' ' . D::plural($d['asked'], 'поставщик', 'поставщика', 'поставщиков');
+    $asked1 = D::plural($d['asked'], 'запрошен', 'запрошено', 'запрошено');
+@endphp
+<style>
+@foreach ([400, 500, 600, 700] as $w)
+@if (is_file($font($w)))
+@font-face { font-family: 'Golos Text'; font-style: normal; font-weight: {{ $w }}; src: url('{{ $font($w) }}') format('truetype'); }
+@endif
+@endforeach
+@page { margin: 30px 40px 52px 40px; }
+body { margin: 0; color: #17202B; font-family: 'Golos Text', 'DejaVu Sans', Arial, sans-serif; font-size: 11px; line-height: 1.38; }
+table { border-collapse: collapse; width: 100%; }
+.mast td { padding: 0 0 9px; vertical-align: bottom; border-bottom: 2px solid #1E3A5F; }
+.mast .meta { text-align: right; color: #5B6573; font-size: 10.5px; line-height: 1.45; }
+.mast .meta b { color: #17202B; font-weight: 600; }
+.kind { font-size: 10px; font-weight: 600; letter-spacing: .6px; text-transform: uppercase; color: #5B6573; }
+h1 { margin: 14px 0 3px; font-size: 23px; line-height: 1.2; font-weight: 700; color: #1E3A5F; }
+.sub { color: #5B6573; font-size: 11.5px; }
+.sub b { color: #17202B; font-weight: 500; }
+.kpi { margin-top: 13px; }
+.kpi td.tile { width: 25%; vertical-align: top; background: #F3F6FA; border-radius: 6px; padding: 10px 14px 11px; }
+.kpi td.gap { width: 10px; padding: 0; }
+.tile .l { font-size: 9.5px; color: #5B6573; text-transform: uppercase; letter-spacing: .5px; font-weight: 600; }
+.tile .v { font-size: 22px; line-height: 1.15; font-weight: 700; color: #17202B; margin-top: 5px; white-space: nowrap; }
+.tile .v small { font-size: 13px; font-weight: 600; color: #5B6573; }
+.tile .v .chip { font-size: 9px; vertical-align: 4px; margin-left: 4px; }
+.tile .s { font-size: 10.5px; color: #5B6573; margin-top: 3px; white-space: nowrap; }
+.kpi td.tile.dark { background: #1E3A5F; }
+.tile.dark .l, .tile.dark .s { color: #C9D7E8; }
+.tile.dark .v, .tile.dark .v small { color: #FFFFFF; }
+.kpi td.tile.acc { background: #FFF3EA; }
+.tile.acc .v { color: #B84D00; }
+h2 { margin: 18px 0 7px; font-size: 14.5px; line-height: 1.2; font-weight: 700; color: #1E3A5F; }
+h2 span { font-weight: 400; color: #5B6573; font-size: 11px; padding-left: 8px; }
+.grid th { font-size: 9px; font-weight: 600; color: #5B6573; text-transform: uppercase; letter-spacing: .35px; text-align: left; padding: 0 6px 5px; border-bottom: 1.5px solid #1E3A5F; vertical-align: bottom; line-height: 1.25; }
+.grid td { padding: 6px 6px; border-bottom: 1px solid #E3E7ED; vertical-align: top; }
+.grid thead { display: table-header-group; }
+.grid tr { page-break-inside: avoid; }
+.r { text-align: right; white-space: nowrap; }
+.no { color: #5B6573; font-weight: 600; }
+.nm { font-weight: 500; }
+.mt { color: #5B6573; }
+.mt10 { color: #5B6573; font-size: 10px; }
+.best { font-weight: 700; color: #B84D00; }
+.sum { font-weight: 600; }
+.alt { font-size: 10px; color: #5B6573; margin-top: 2px; white-space: nowrap; }
+.chip { display: inline-block; font-size: 8.5px; line-height: 1.3; font-weight: 600; padding: 1px 5px; border-radius: 3px; white-space: nowrap; }
+.v1 { background: #E6EEF7; color: #1E3A5F; }
+.v0 { background: #EEF0F3; color: #4A5361; }
+.vn { background: #FFFFFF; border: 1px dashed #8C95A1; color: #4A5361; padding: 0 4px; }
+.tag { display: inline-block; font-size: 8.5px; line-height: 1.3; font-weight: 700; padding: 1px 6px; border-radius: 3px; background: #C25400; color: #FFFFFF; letter-spacing: .2px; }
+.tot td { border-bottom: none; border-top: 1.5px solid #1E3A5F; font-weight: 700; padding-top: 7px; }
+.legend { margin-top: 8px; font-size: 10px; color: #5B6573; }
+.legend .chip { margin: 0 3px 0 8px; }
+.foot { position: fixed; left: 0; right: 0; bottom: -36px; border-top: 1px solid #E3E7ED; padding-top: 6px; font-size: 9.5px; color: #5B6573; }
+.foot td { vertical-align: top; }
+.pn:after { content: "стр. " counter(page) " из " counter(pages); }
+.pos { margin-top: 12px; }
+.pos.keep { page-break-inside: avoid; }
+.pos-h td { background: #F3F6FA; padding: 8px 10px; vertical-align: middle; }
+.pos-h td.first { border-radius: 6px 0 0 6px; width: 30px; padding-right: 0; }
+.pos-h td.lastc { border-radius: 0 6px 6px 0; text-align: right; white-space: nowrap; color: #5B6573; font-size: 10.5px; }
+.num { display: block; width: 26px; height: 26px; line-height: 26px; border-radius: 5px; background: #1E3A5F; color: #FFFFFF; font-weight: 700; font-size: 12px; text-align: center; }
+.pos-name { font-size: 12.5px; font-weight: 600; color: #17202B; line-height: 1.3; }
+.pos-meta { font-size: 10.5px; color: #5B6573; margin-top: 1px; }
+.offers th { padding-top: 8px; }
+.offers tr.win td { background: #FFF6EE; }
+.sup { font-weight: 600; }
+.terms { font-weight: 600; color: #17202B; }
+.cnt { color: #17202B; font-weight: 600; }
+.grp td { background: #FFFFFF; padding: 12px 6px 4px; border-bottom: 1px solid #C9D3DF; font-size: 9.5px; font-weight: 700; color: #1E3A5F; text-transform: uppercase; letter-spacing: .4px; }
+.pills .p { display: inline-block; min-width: 16px; text-align: center; font-size: 9.5px; font-weight: 700; padding: 1px 4px; border-radius: 3px; background: #FFF0E3; color: #B84D00; margin: 0 2px 2px 0; }
+.contact { font-size: 10.5px; line-height: 1.45; }
+.end { margin-top: 16px; padding-top: 8px; border-top: 1px solid #E3E7ED; text-align: center; color: #5B6573; font-size: 10px; line-height: 1.5; }
+.end b { color: #1E3A5F; font-weight: 600; }
+.fx { font-size: 10px; color: #5B6573; margin-top: 2px; white-space: nowrap; }
+.nofx { font-size: 10px; color: #B84D00; margin-top: 2px; white-space: nowrap; }
+.page-break { page-break-before: always; }
+</style>
 </head>
 <body>
+
+<div class="foot"><table><tr>
+    <td>Цены — как указали поставщики, за единицу; сумма = цена × количество из заявки. Отчёт IQOT по заявке {{ $d['number'] }}.</td>
+    <td class="r">iqot.ru · <span class="pn"></span></td>
+</tr></table></div>
+
+<table class="mast"><tr>
+    <td style="width:50%">
+        <table style="width:auto"><tr>
+            <td style="border:none;padding:0 16px 0 0;vertical-align:middle"><img src="{{ $logo }}" style="height:40px;width:83px" alt="IQOT"></td>
+            <td style="border:none;border-left:1px solid #C9D3DF;padding:3px 0 3px 16px;vertical-align:middle" class="kind">Отчёт по запросу цен</td>
+        </tr></table>
+    </td>
+    <td class="meta">Сформирован <b>{{ $d['generatedAt']->format('d.m.Y, H:i') }}</b> МСК<br>Заявка от {{ $fmtDt($d['createdAt']) }}</td>
+</tr></table>
+
+<h1>Заявка {{ $d['number'] }}</h1>
+<div class="sub">Заказчик: <b>{{ $d['customer'] }}</b> · статус: <b>{{ $d['status'] }}</b> · {{ $t['items'] }} {{ D::plural($t['items'], 'позиция', 'позиции', 'позиций') }}, {{ $asked1 }} {{ $askedTxt }}</div>
+
+@if ($d['single'])
+    {{-- Заявка на одну позицию — одна страница. --}}
     @php
-        $items = $r->items;
-        $offersAll = $items->flatMap->offers;
-        $withOffers = $items->filter(fn ($i) => $i->offers->isNotEmpty())->count();
-        $money = fn ($v) => $v === null ? '—' : number_format((float) $v, 2, ',', ' ') . ' ₽';
-        $qty = fn ($i) => rtrim(rtrim(number_format((float) $i->quantity, 3, ',', ' '), '0'), ',') . ' ' . ($i->unit ?: 'шт');
-        $pct = fn ($a, $b) => $b > 0 ? number_format(100 * $a / $b, 1, ',', '') . '%' : '—';
-        $statusLabel = \App\Models\ExternalRequest::getStatusLabels()[$r->status] ?? $r->status;
-        $months = [1 => 'января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
-        $bestBySupplier = [];
-        foreach ($items as $it) {
-            if ($first = $it->offers->first()) {
-                $bestBySupplier[$first->supplier_id] = ($bestBySupplier[$first->supplier_id] ?? 0) + 1;
-            }
-        }
-        $profiles = $offersAll->groupBy('supplier_id')->map(fn ($g) => ['s' => $g->first()->supplier, 'n' => $g->count(), 'best' => $bestBySupplier[$g->first()->supplier_id] ?? 0])
-            ->sortBy(fn ($p) => mb_strtolower((string) ($p['s']->name ?? '')))->values();
+        $p = $d['positions'][0];
+        $b = $p['best'];
+        $alt = $b && $b['vat'] === true ? $b : $p['alt'];
+        $unit = $p['unit'];
     @endphp
+    <table class="kpi"><tr>
+        <td class="tile dark"><div class="l">Лучшая цена</div>
+            @if ($b)
+                <div class="v">{{ $priceOf($b) }} <small>за {{ $unit }}</small>{!! $vatChip($b['vat']) !!}</div>
+                <div class="s">{{ $b['sup'] }} · {{ $sumOf($b) }} за {{ D::qty($p['qty'], $unit) }}</div>
+            @else
+                <div class="v">—</div><div class="s">цен пока нет</div>
+            @endif
+        </td><td class="gap"></td>
+        <td class="tile acc"><div class="l">Лучшая цена с НДС</div>
+            @if ($alt)
+                <div class="v">{{ $priceOf($alt) }} <small>за {{ $unit }}</small></div>
+                <div class="s">{{ $alt['sup'] }} · {{ $sumOf($alt) }} за {{ D::qty($p['qty'], $unit) }}</div>
+            @else
+                <div class="v">—</div><div class="s">нет предложений с НДС</div>
+            @endif
+        </td><td class="gap"></td>
+        <td class="tile"><div class="l">Предложений с ценой</div><div class="v">{{ $t['offers'] }}</div><div class="s">{{ $asked1 }} {{ $askedTxt }}</div></td><td class="gap"></td>
+        <td class="tile"><div class="l">Разброс цен за {{ $unit }}</div>
+            <div class="v">{{ $p['min'] === null ? '—' : ($p['pricedCount'] > 1 ? D::plain($p['min']) . ' – ' . D::plain($p['max']) : D::money($p['min'])) }}</div>
+            <div class="s">{{ $p['avg'] === null ? '' : 'средняя ' . D::money($p['avg']) }}</div></td>
+    </tr></table>
 
-    <div class="head">
-        <h1><span class="logo"></span>Отчет по заявке {{ $r->request_number }}</h1>
-        <div class="sub">Сформирован: {{ $generatedAt->day }} {{ $months[$generatedAt->month] }} {{ $generatedAt->year }} г. в {{ $generatedAt->format('H:i') }}</div>
-    </div>
+    @include('reports.request-pdf-position', ['p' => $p, 'contacts' => true, 'top' => 18])
 
-    <table class="info">
-        <tr>
-            <td><b>Статус:</b> {{ $statusLabel }}</td>
-            <td><b>Всего позиций:</b> {{ $items->count() }}</td>
-            <td><b>Запрошено поставщиков:</b> {{ $requestedSuppliers }}</td>
-        </tr>
-        <tr>
-            <td><b>Заказчик:</b> {{ $customerName }}</td>
-            <td><b>Получено предложений:</b> {{ $offersAll->count() }} ({{ $pct($offersAll->count(), $requestedPairs) }})</td>
-            <td><b>Позиций с предложениями:</b> {{ $withOffers }} из {{ $items->count() }} ({{ $pct($withOffers, $items->count()) }})</td>
-        </tr>
-    </table>
+    <div class="legend">НДС в цене: <span class="chip v1">с НДС</span>включён <span class="chip v0">без НДС</span>не включён <span class="chip vn">НДС ?</span>поставщик не указал — уточните перед заказом.@if ($d['fxUsed']) <b style="color:#1E3A5F">≈</b> — цена дана в валюте и пересчитана в рубли по курсу ЦБ РФ.@endif КП и счета, присланные поставщиками файлами, — в комплекте «отчёт + КП».</div>
+@else
+    <table class="kpi"><tr>
+        <td class="tile dark"><div class="l">Сумма по лучшим ценам</div>
+            <div class="v">{{ $t['fxBest'] ? '≈' . $nb : '' }}{{ D::money($t['best']) }}</div>
+            <div class="s">{{ $t['bestVat'] }} из {{ $t['covered'] }} — с НДС{{ $t['fxBest'] ? ' · ' . $t['fxBest'] . ' — из валюты' : '' }}</div></td><td class="gap"></td>
+        <td class="tile acc"><div class="l">Экономия к средней цене</div>
+            <div class="v">{{ D::money($t['save']) }}</div>
+            <div class="s">на {{ $t['savePct'] }}% ниже средних цен</div></td><td class="gap"></td>
+        <td class="tile"><div class="l">Предложений с ценой</div><div class="v">{{ $t['offers'] }}</div>
+            <div class="s">от {{ $t['sups'] }} {{ D::plural($t['sups'], 'поставщика', 'поставщиков', 'поставщиков') }} (запрошено {{ $d['asked'] }})</div></td><td class="gap"></td>
+        <td class="tile"><div class="l">Позиций с ценами</div><div class="v">{{ $t['covered'] }} <small>из {{ $t['items'] }}</small></div>
+            <div class="s">{{ $t['covered'] === $t['items'] ? 'по каждой позиции есть цена' : ($t['items'] - $t['covered']) . ' — пока без цен' }}</div></td>
+    </tr></table>
 
-    <div class="bar">Сводная таблица</div>
+    <h2>Сравнение цен по позициям<span>лучшее предложение по каждой позиции; подробности — на следующих страницах</span></h2>
     <table class="grid">
-        <thead>
-            <tr>
-                <th style="width:3%">№</th>
-                <th>Название</th>
-                <th class="num" style="width:9%">Мин. цена</th>
-                <th class="num" style="width:9%">Средняя</th>
-                <th class="num" style="width:9%">Макс. цена</th>
-                <th class="num" style="width:5%">Предл.</th>
-                <th style="width:16%">Лучший поставщик</th>
-            </tr>
-        </thead>
+        <thead><tr>
+            <th style="width:22px">№</th>
+            <th>Позиция</th>
+            <th class="r" style="width:52px">Кол-во</th>
+            <th class="r" style="width:40px">Предл.</th>
+            <th class="r" style="width:132px">Лучшая цена за ед.</th>
+            <th class="r" style="width:84px">Сумма</th>
+            <th style="width:150px">Поставщик</th>
+            <th class="r" style="width:96px">Цены, ₽ за ед.</th>
+            <th class="r" style="width:72px">Экономия*</th>
+        </tr></thead>
         <tbody>
-            @foreach($items as $n => $item)
-                @php $prices = $item->offers->pluck('price_per_unit')->map(fn ($p) => (float) $p); @endphp
-                <tr class="{{ $n % 2 ? 'odd' : '' }}">
-                    <td><b>{{ $item->position_number ?: $n + 1 }}</b></td>
-                    <td>{{ trim(($item->brand ? $item->brand . ' ' : '') . $item->name) }}@if($item->article) / {{ $item->article }}@endif</td>
-                    <td class="num blue">{{ $prices->isEmpty() ? '—' : $money($prices->min()) }}</td>
-                    <td class="num">{{ $prices->isEmpty() ? '—' : $money($prices->avg()) }}</td>
-                    <td class="num">{{ $prices->isEmpty() ? '—' : $money($prices->max()) }}</td>
-                    <td class="num">{{ $prices->count() }}</td>
-                    <td class="blue">{{ $item->offers->first()?->supplier?->name ?? '—' }}</td>
-                </tr>
-            @endforeach
+        @foreach ($d['positions'] as $p)
+            @php $b = $p['best']; $m = $meta($p); @endphp
+            <tr>
+                <td class="no">{{ $p['n'] }}</td>
+                <td><span class="nm">{{ $p['name'] }}</span>@if ($m !== '') <span class="mt">· {{ $m }}</span>@endif</td>
+                <td class="r">{{ D::qty($p['qty'], $p['unit']) }}</td>
+                <td class="r">{{ count($p['offers']) }}</td>
+                @if ($b)
+                    <td class="r"><span class="best">{{ $priceOf($b) }}</span> {!! $vatChip($b['vat']) !!}
+                        @if ($b['fx'])<div class="fx">{{ D::fxLine($b) }}</div>@endif
+                        @if ($p['alt'])<div class="alt">с НДС: {{ $priceOf($p['alt']) }}, {{ $p['alt']['sup'] }}</div>@endif
+                    </td>
+                    <td class="r sum">{{ $sumOf($b) }}</td>
+                    <td><span class="sup">{{ $b['sup'] }}</span><div class="mt10">{{ $b['days'] ? 'срок ' . D::days($b['days']) : 'срок не указан' }}</div></td>
+                    <td class="r">{{ $p['pricedCount'] > 1 ? D::plain($p['min']) . ' – ' . D::plain($p['max']) : D::plain($p['min']) }}<div class="mt10">средняя {{ D::plain($p['avg']) }}</div></td>
+                    <td class="r">{{ $p['pricedCount'] > 1 ? D::money(($p['avg'] - $p['min']) * $p['qty']) : '—' }}</td>
+                @else
+                    <td class="r mt" colspan="5">{{ count($p['offers']) ? 'цены только в валюте без курса' : 'предложений с ценой пока нет' }}</td>
+                    <td class="r mt">—</td>
+                @endif
+            </tr>
+        @endforeach
+        <tr class="tot">
+            <td></td>
+            <td colspan="4">Итого по лучшим ценам</td>
+            <td class="r">{{ $t['fxBest'] ? '≈' . $nb : '' }}{{ D::money($t['best']) }}</td>
+            <td colspan="2"></td>
+            <td class="r" style="color:#B84D00">{{ D::money($t['save']) }}</td>
+        </tr>
         </tbody>
     </table>
+    <div class="legend">НДС в цене: <span class="chip v1">с НДС</span>включён <span class="chip v0">без НДС</span>не включён <span class="chip vn">НДС ?</span>поставщик не указал.@if ($d['fxUsed']) <b style="color:#1E3A5F">≈</b> — цена дана в валюте и пересчитана в рубли по курсу ЦБ РФ{{ $d['ratesDate'] ? ' на ' . $d['ratesDate']->format('d.m.Y') : '' }} (под ценой — исходная цена и курс).@endif Если лучшая цена без НДС, под ней — лучшая цена с НДС. * Экономия — разница между средней и лучшей ценой за всё количество.</div>
 
     <div class="page-break"></div>
-    <div class="bar">Детальные предложения</div>
-    @foreach($items as $n => $item)
-        <div class="pos">
-            <div class="pos-title">Позиция {{ $item->position_number ?: $n + 1 }}: {{ $item->name }}@if($item->brand) {{ $item->brand }}@endif</div>
-            <div class="pos-meta">
-                <b>Артикул:</b> {{ $item->article ?: '—' }} | <b>Марка:</b> {{ $item->brand ?: '—' }} | <b>Количество:</b> {{ $qty($item) }}
-            </div>
-            @if($item->offers->isEmpty())
-                <div class="none">Предложений с ценой пока нет</div>
-            @else
-                <table class="offers">
-                    <thead>
-                        <tr>
-                            <th style="width:22%">Поставщик</th>
-                            <th class="num" style="width:9%">Цена/ед.</th>
-                            <th class="num" style="width:10%">Сумма</th>
-                            <th style="width:5%">НДС</th>
-                            <th style="width:6%">Срок</th>
-                            <th>Примечания</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        @foreach($item->offers as $k => $offer)
-                            <tr class="{{ $k === 0 ? 'best' : '' }}">
-                                <td><span class="sup">{{ $offer->supplier->name ?? '—' }}</span>@if($k === 0)<br><span class="badge b-best">Лучшая цена</span>@endif</td>
-                                <td class="num">{{ $money($offer->price_per_unit) }}@if($offer->currency && $offer->currency !== 'RUB') <span class="muted">{{ $offer->currency }}</span>@endif</td>
-                                <td class="num"><b>{{ $money($offer->total_price) }}</b></td>
-                                <td>
-                                    @if($offer->price_includes_vat === null) <span class="muted">—</span>
-                                    @elseif($offer->price_includes_vat) <span class="badge b-yes">Да</span>
-                                    @else <span class="badge b-no">Нет</span>
-                                    @endif
-                                </td>
-                                <td>{{ $offer->delivery_days ? $offer->delivery_days . ' дн.' : '—' }}</td>
-                                <td class="note">{{ \Illuminate\Support\Str::limit(trim(($offer->payment_terms ? $offer->payment_terms . '. ' : '') . ($offer->notes ?? '')), 300) }}</td>
-                            </tr>
-                        @endforeach
-                    </tbody>
-                </table>
-            @endif
-        </div>
+    <h2 style="margin-top:0">Предложения по позициям<span>по возрастанию цены за единицу; «к лучшей» — насколько дороже лучшего предложения@if ($d['fxUsed']); ≈ — пересчёт из валюты@endif</span></h2>
+    @foreach ($d['positions'] as $p)
+        @include('reports.request-pdf-position', ['p' => $p, 'contacts' => false, 'top' => 12])
     @endforeach
 
-    @if($profiles->isNotEmpty())
-        <div class="bar" style="margin-top:16px">Профили поставщиков</div>
-        @foreach($profiles as $p)
-            @php $s = $p['s']; @endphp
-            <div class="card">
-                <table>
+    @if ($d['suppliers'])
+        <div class="page-break"></div>
+        @php $bestSum = array_sum(array_map(fn ($s) => $s['sum'], $d['winners'])); @endphp
+        <h2 style="margin-top:0">Поставщики и контакты<span>сначала — у кого лучшие цены: заказ у них по своим позициям даёт {{ $t['fxBest'] ? '≈' . $nb : '' }}{{ D::money($bestSum) }}</span></h2>
+        <table class="grid">
+            <thead><tr>
+                <th>Поставщик</th>
+                <th style="width:150px">Лучшая цена по позициям</th>
+                <th class="r" style="width:92px">Сумма по лучшим</th>
+                <th class="r" style="width:66px">Предложений</th>
+                <th style="width:130px">Телефон</th>
+                <th style="width:180px">Эл. почта</th>
+                <th style="width:150px">Сайт</th>
+            </tr></thead>
+            <tbody>
+            @foreach ([['С лучшими ценами', $d['winners'], true], ['Остальные ответившие', $d['rest'], false]] as [$title, $list, $win])
+                @continue($list === [])
+                <tr class="grp"><td colspan="7">{{ $title }} · {{ count($list) }}</td></tr>
+                @foreach ($list as $s)
                     <tr>
-                        <td style="width:50%">
-                            <span class="sup">{{ $s->name ?? '—' }}</span>
-                            @if($s?->contact_person)<br><span class="muted">{{ $s->contact_person }}</span>@endif
-                            <br><span class="muted">Предложений: {{ $p['n'] }} | Лучшая цена: {{ $p['best'] }}</span>
-                        </td>
-                        <td>
-                            @if($s?->email){{ $s->email }}<br>@endif
-                            @if($s?->phone){{ $s->phone }}<br>@endif
-                            @if($s?->website){{ $s->website }}@endif
-                        </td>
+                        <td><span class="sup">{{ $s['name'] }}</span>@if ($s['contact'] !== '')<div class="mt10">{{ $s['contact'] }}</div>@endif</td>
+                        @if ($win)
+                            <td class="pills">@foreach ($s['won'] as $w)<span class="p">{{ $w }}</span>@endforeach</td>
+                            <td class="r best">{{ $s['fx'] ? '≈' . $nb : '' }}{{ D::money($s['sum']) }}</td>
+                        @else
+                            <td class="mt">—</td>
+                            <td class="r mt">—</td>
+                        @endif
+                        <td class="r">{{ $s['cnt'] }}</td>
+                        <td class="contact">{{ $s['phone'] ?: '—' }}</td>
+                        <td class="contact">{{ $s['email'] ?: '—' }}</td>
+                        <td class="contact">{{ $s['site'] ?: '—' }}</td>
                     </tr>
-                </table>
-            </div>
-        @endforeach
+                @endforeach
+            @endforeach
+            </tbody>
+        </table>
     @endif
+@endif
 
-    <div class="foot">
-        Все цены указаны в рублях (₽), если не указано иное.<br>
-        iqot.ru — Intelligent Quotation &amp; Offer Tracking
-    </div>
+<div class="end">Все цены указаны в рублях (₽).@if ($d['fxUsed']) Цены в иностранной валюте пересчитаны по курсу ЦБ РФ{{ $d['ratesDate'] ? ' на ' . $d['ratesDate']->format('d.m.Y') : '' }} и отмечены знаком ≈.@endif<br><b>iqot.ru</b> — Intelligent Quotation &amp; Offer Tracking</div>
 </body>
 </html>

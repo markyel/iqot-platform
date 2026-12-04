@@ -126,6 +126,10 @@ Schedule::command('emails:spam-reject-guard')
     ->everyTwoHours()
     ->withoutOverlapping();
 
+// Курсы ЦБ РФ для пересчёта цен поставщиков в рубли (PDF-отчёт; до сбоя — n8n). ЦБ публикует курс на завтра днём.
+Schedule::command('currency:update-rates')->dailyAt('08:05')->timezone('Europe/Moscow')->withoutOverlapping();
+Schedule::command('currency:update-rates')->dailyAt('16:05')->timezone('Europe/Moscow')->withoutOverlapping();
+
 // Карма поставщиков по ответам и жизненный цикл заявок (26.11.2026, замена n8n «Status Manager»).
 Schedule::command('suppliers:collect-signals')
     ->everyTwoHours()

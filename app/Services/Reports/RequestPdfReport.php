@@ -31,8 +31,8 @@ class RequestPdfReport
     {
         $externalRequest = ExternalRequest::with([
             'items' => fn ($q) => $q->orderBy('position_number'),
-            'items.offers' => fn ($q) => $q->whereIn('status', ['received', 'processed'])->whereNotNull('price_per_unit')
-                ->orderByRaw('CASE WHEN currency = "RUB" THEN price_per_unit ELSE price_per_unit * 100 END')->orderBy('price_per_unit'),
+            // Порядок и лучшая цена — по рублёвой цене (курс ЦБ), считает RequestReportData.
+            'items.offers' => fn ($q) => $q->whereIn('status', ['received', 'processed'])->where('price_per_unit', '>', 0),
             'items.offers.supplier',
         ])->findOrFail($mainRequestId);
 
@@ -43,12 +43,9 @@ class RequestPdfReport
             ->join('email_queue as q', 'q.id', '=', 'x.email_queue_id')
             ->whereIn('x.request_item_id', $items->pluck('id')->all())->whereNotNull('q.sent_at')
             ->selectRaw('COUNT(*) pairs, COUNT(DISTINCT x.supplier_id) suppliers')->first();
+        [$rates, $ratesDate] = self::rates();
         $pdf = Pdf::loadView('reports.request-pdf', [
-            'r' => $externalRequest,
-            'customerName' => $customerName,
-            'generatedAt' => now('Europe/Moscow'),
-            'requestedSuppliers' => (int) ($asked->suppliers ?? 0),
-            'requestedPairs' => (int) ($asked->pairs ?? 0),
+            'd' => RequestReportData::build($externalRequest, $customerName, now('Europe/Moscow'), (int) ($asked->suppliers ?? 0), $rates, $ratesDate),
         ])->setPaper('a4', 'landscape');
 
         Report::where('request_id', $localRequestId)->whereNotNull('pdf_content')->delete();
@@ -71,6 +68,26 @@ class RequestPdfReport
         ]);
 
         return $report;
+    }
+
+    /**
+     * Курсы ЦБ РФ из reports.currency_rates (`currency:update-rates`): код => рублей за 1 единицу, и дата курсов.
+     *
+     * @return array{0: array<string,float>, 1: ?\Carbon\Carbon}
+     */
+    public static function rates(): array
+    {
+        $rows = DB::connection('reports')->table('currency_rates')->where('is_active', 1)->where('currency_code', '<>', 'RUB')
+            ->get(['currency_code', 'rate_to_rub', 'updated_at']);
+        $rates = [];
+        foreach ($rows as $r) {
+            if ((float) $r->rate_to_rub > 0) {
+                $rates[strtoupper($r->currency_code)] = (float) $r->rate_to_rub;
+            }
+        }
+        $date = $rows->max('updated_at');
+
+        return [$rates, $date ? \Carbon\Carbon::parse($date)->timezone('Europe/Moscow') : null];
     }
 
     /**
