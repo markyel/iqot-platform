@@ -92,7 +92,7 @@
                 </div>
                 <div>
                     <div class="text-muted" style="font-size: 0.875rem; margin-bottom: var(--space-1);">Предложений</div>
-                    <div style="font-weight: 600;">{{ $externalRequest ? $externalRequest->offers_count : $request->offers_count }}</div>
+                    <div style="font-weight: 600;">{{ $externalRequest ? $externalRequest->items->sum('offers_count') : $request->offers_count }}</div>
                 </div>
             </div>
         </div>

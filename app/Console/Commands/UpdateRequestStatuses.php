@@ -6,7 +6,8 @@ use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 
 /**
- * Жизненный цикл заявок (26.11.2026, замена n8n «Status Manager»; с июля статусы никто не двигал). Правила владельца:
+ * Жизненный цикл заявок (26.11.2026, замена n8n «Status Manager»; с июля статусы никто не двигал) и счётчики
+ * предложений позиций/заявок (04.12.2026). Правила владельца:
  *  - emails_sent — ушло первое письмо по заявке;
  *  - responses_received — пришла первая цена;
  *  - completed — наступил срок сбора (collection_deadline), ИЛИ у всех позиций набрано цен ≥ цели заявки
@@ -72,6 +73,42 @@ class UpdateRequestStatuses extends Command
         $this->info(sprintf('emails_sent %d, responses_received %d, completed %d%s', $changes['emails_sent'], $changes['responses_received'],
             $changes['completed'], $this->option('dry-run') ? ' (dry-run)' : ''));
 
+        if (!$this->option('dry-run')) {
+            $this->info('Счётчики предложений обновлены у заявок: ' . $this->refreshCounters($db));
+        }
+
         return self::SUCCESS;
+    }
+
+    /**
+     * Счётчики предложений (04.12.2026): позиция — offers_count/min/max/avg по полученным ценам (разные поставщики),
+     * заявка — items_with_offers и completion_percentage (доля позиций с ценой). Их читают кабинет («Предложений»,
+     * отчёт) и админка «Ход выполнения»; до сбоя их вёл n8n Status Manager, после восстановления стояли нули.
+     * Заявки в работе и завершённые за 30 дней, кроме технических мониторинга.
+     */
+    private function refreshCounters(\Illuminate\Database\ConnectionInterface $db): int
+    {
+        $ids = $db->table('requests')->where('source', '<>', 'monitoring')
+            ->where(fn ($q) => $q->whereNotIn('status', ['completed', 'cancelled'])->orWhere('completed_at', '>=', now()->subDays(30)))
+            ->pluck('id')->all();
+        foreach ($ids as $id) {
+            $db->statement("
+                UPDATE request_items ri
+                LEFT JOIN (SELECT x.request_item_id, COUNT(DISTINCT x.supplier_id) n, MIN(x.price_per_unit) mn, MAX(x.price_per_unit) mx,
+                                  AVG(x.price_per_unit) av
+                           FROM request_item_responses x JOIN request_items i ON i.id = x.request_item_id
+                           WHERE i.request_id = ? AND x.status IN ('received', 'processed') AND x.price_per_unit > 0
+                           GROUP BY x.request_item_id) o ON o.request_item_id = ri.id
+                SET ri.offers_count = COALESCE(o.n, 0), ri.min_price = o.mn, ri.max_price = o.mx, ri.avg_price = o.av
+                WHERE ri.request_id = ?", [$id, $id]);
+            $db->statement("
+                UPDATE requests r
+                SET r.items_with_offers = (SELECT COUNT(*) FROM request_items ri WHERE ri.request_id = r.id AND ri.offers_count > 0),
+                    r.completion_percentage = ROUND(100 * (SELECT COUNT(*) FROM request_items ri WHERE ri.request_id = r.id AND ri.offers_count > 0)
+                        / GREATEST(1, (SELECT COUNT(*) FROM request_items ri WHERE ri.request_id = r.id)), 2)
+                WHERE r.id = ?", [$id]);
+        }
+
+        return count($ids);
     }
 }
