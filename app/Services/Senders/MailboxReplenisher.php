@@ -141,8 +141,9 @@ class MailboxReplenisher
         $domains = [];
         $owner = [];
         $accountRoom = [];
+        $reserveOnly = array_flip((array) config('services.personal_senders.reserve_domains', []));
         foreach ($candidates as $d => $c) {
-            if (!checkdnsrr($d, 'MX')) {
+            if (isset($reserveOnly[$d]) || !checkdnsrr($d, 'MX')) {
                 continue;
             }
             $p = null;
@@ -287,6 +288,12 @@ class MailboxReplenisher
                 if (!isset($cands[$d]) && $h['sent'] < $minSent && $h['spam_pct'] <= $maxSpam) {
                     $cands[$d] = ['h' => $h, 'max' => $seedMax];
                 }
+            }
+        }
+        foreach ((array) config('services.personal_senders.reserve_domains', []) as $d) {
+            $h = $health[$d] ?? ['sent' => 0, 'spam_pct' => 0.0, 'working' => 0, 'disabled' => 0];
+            if ($h['spam_pct'] <= $maxSpam || $h['sent'] < $minSent) {
+                $cands[$d] = ['h' => $h, 'max' => $perDomainMax];
             }
         }
         foreach ($cands as $d => $c) {
