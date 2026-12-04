@@ -6,8 +6,8 @@
     {{-- Макет как у отчётов до 10.2026 (n8n): шапка со сводкой, сводная таблица, детальные предложения, профили поставщиков. --}}
     <style>
         * { margin: 0; padding: 0; }
-        @page { margin: 22px 26px; }
-        body { font-family: 'DejaVu Sans', Arial, sans-serif; font-size: 8pt; color: #1f2937; }
+        @page { margin: 30px 38px; }
+        body { font-family: 'DejaVu Sans Condensed', 'DejaVu Sans', Arial, sans-serif; font-size: 8.5pt; color: #1f2937; }
         .head { text-align: center; padding-bottom: 6px; border-bottom: 2px solid #2b5ea7; margin-bottom: 10px; }
         .head h1 { font-size: 15pt; color: #2b5ea7; font-weight: bold; }
         .logo { display: inline-block; width: 11px; height: 11px; border: 3px solid #2b5ea7; border-radius: 9px; margin-right: 6px; }
