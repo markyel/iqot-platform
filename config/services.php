@@ -311,6 +311,15 @@ return [
         'smtp' => env('EMAILS_MAILBOX_SMTP', 'smtp.beget.com:465'),
         'imap' => env('EMAILS_MAILBOX_IMAP', 'imap.beget.com:993'),
     ],
+    // Личные ящики клиентов и резерв новых ящиков под них (решение владельца 05.12.2026): ящик выдаётся пользователю
+    // при первой заявке из reserve_target свободных (reports.reserved_emails), заменяется при отключении, резерв
+    // пополняется через API поставщиков ящиков на живых доменах.
+    'personal_senders' => [
+        'daily_limit' => (int) env('EMAILS_PERSONAL_DAILY_LIMIT', 150),
+        'reserve_target' => (int) env('EMAILS_PERSONAL_RESERVE_TARGET', 10),
+        'reserve_per_run' => (int) env('EMAILS_PERSONAL_RESERVE_PER_RUN', 4),
+        'reserve_enabled' => (bool) env('EMAILS_PERSONAL_RESERVE_ENABLED', true),
+    ],
     'email_sender_revival' => [
         'enabled' => (bool) env('EMAILS_REVIVAL_ENABLED', false),
         'probation_limit' => (int) env('EMAILS_REVIVAL_PROBATION_LIMIT', 30),  // стартовый дневной лимит при возврате

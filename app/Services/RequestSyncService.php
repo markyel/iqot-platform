@@ -27,8 +27,15 @@ class RequestSyncService
         try {
             $mainDb->beginTransaction();
 
+            // Режим отправки (05.12.2026): личный — с личного ящика пользователя (выдаётся из резерва автоматически)
+            // и от имени его организации; анонимный — один ящик пула на заявку, без имени заказчика в письмах.
+            $user = $localRequest->user;
+            $personalMode = \App\Services\Senders\PersonalSenders::mode($user) === \App\Services\Senders\PersonalSenders::MODE_PERSONAL;
+            $personalSender = $personalMode ? (app(\App\Services\Senders\PersonalSenders::class)->ensure($user)['sender_id'] ?? null) : null;
+            $user->refresh();
+
             // Организация и отправитель пользователя (reports)
-            $senderData = $this->senderService->getUserSenderWithOrganization($localRequest->user->id);
+            $senderData = $this->senderService->getUserSenderWithOrganization($user->id);
             $organization = $senderData['organization'] ?? null;
             $sender = $senderData['sender'] ?? null;
 
@@ -40,7 +47,9 @@ class RequestSyncService
                 'status' => 'new',
                 'notes' => $localRequest->notes ?? 'Создано через iqot.ru',
                 'total_items' => $localRequest->items->count(),
-                'is_customer_request' => 1,
+                'is_customer_request' => $personalMode ? 1 : 0,
+                'send_mode' => $personalMode ? 'personal' : 'anonymous',
+                'sender_id' => $personalSender,
                 'client_organization_id' => $localRequest->user->client_organization_id,
                 'customer_company' => $organization['name'] ?? $localRequest->user->company_name,
                 'customer_contact_person' => $organization['contact_person'] ?? $localRequest->user->contact_person,

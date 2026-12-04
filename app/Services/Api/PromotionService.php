@@ -239,10 +239,19 @@ class PromotionService
         // === Шаг 1. reports-транзакция: INSERT request + items. ===
         /** @var array{request_id:int, items:array<int,array{staging_id:int, reports_id:int}>} $reportsResult */
         $reportsResult = DB::connection('reports')->transaction(function () use ($submission, $items) {
+            // Режим отправки — как у заявок кабинета (05.12.2026): личный — с личного ящика пользователя и от имени
+            // его организации, анонимный — один ящик пула (назначит план дня).
+            $owner = \App\Models\User::find($submission->client->user_id);
+            $personalMode = \App\Services\Senders\PersonalSenders::mode($owner) === \App\Services\Senders\PersonalSenders::MODE_PERSONAL
+                && $owner?->client_organization_id;
+            $personalSender = $personalMode ? (app(\App\Services\Senders\PersonalSenders::class)->ensure($owner)['sender_id'] ?? null) : null;
             /** @var ExternalRequest $request */
             $request = ExternalRequest::create([
                 'user_id' => $submission->client->user_id,
-                'client_organization_id' => $submission->client_organization_id,
+                'client_organization_id' => $personalMode ? (int) $owner->client_organization_id : $submission->client_organization_id,
+                'is_customer_request' => $personalMode ? 1 : 0,
+                'send_mode' => $personalMode ? 'personal' : 'anonymous',
+                'sender_id' => $personalSender,
                 'request_number' => $this->generateRequestNumber(),
                 'title' => $submission->client_ref
                     ? "API: {$submission->client_ref}"

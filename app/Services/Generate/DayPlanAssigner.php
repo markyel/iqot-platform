@@ -46,6 +46,8 @@ class DayPlanAssigner
      * @param int $maxPerEmail                       максимум позиций в одном конверте (потолок)
      * @param int|null $droppedNoSender              out: конверты, не получившие ящик (дропнуты)
      * @param bool $adaptivePerEmail                 размер конверта ПО ПОСТАВЩИКУ: K = clamp(ceil(спрос/кап), 1, max)
+     * @param bool $sameSenderPerSupplier            личный ящик клиента (05.12.2026): один ящик может отправить поставщику
+     *                                               несколько писем за день — клиент пишет своим поставщикам как обычный закупщик
      * @return array<int,array{supplier_id:int,sender_id:int,item_ids:array<int,int>,order:int,phase:string}>
      */
     public function plan(
@@ -64,6 +66,7 @@ class DayPlanAssigner
         bool $adaptivePerEmail = false,
         array $homogeneous = [],
         int $maxHomogeneous = 0,
+        bool $sameSenderPerSupplier = false,
     ): array {
         $maxPerEmail = max(1, $maxPerEmail);
         $droppedNoSender = 0;
@@ -242,14 +245,14 @@ class DayPlanAssigner
         $sendersOfSupplier = []; // supplierId => set(senderId) — разные ящики конвертам получателя
         $senderOf = [];          // envelope idx => senderId
 
-        $okFor = function (int $s, array $env) use (&$senderCaps, $senderRecent, &$sendersOfSupplier): bool {
+        $okFor = function (int $s, array $env) use (&$senderCaps, $senderRecent, &$sendersOfSupplier, $sameSenderPerSupplier): bool {
             if (($senderCaps[$s] ?? 0) <= 0) {
                 return false;
             }
             if (isset($senderRecent[$s . '|' . $env['email']])) {
                 return false;
             }
-            return !isset($sendersOfSupplier[$env['supplier_id']][$s]);
+            return $sameSenderPerSupplier || !isset($sendersOfSupplier[$env['supplier_id']][$s]);
         };
 
         // Ящик группе — тот, кто может взять БОЛЬШЕ всего её конвертов (ротация/«один ящик — одно письмо адресату

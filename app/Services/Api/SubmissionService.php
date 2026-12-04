@@ -51,20 +51,21 @@ class SubmissionService
             return ['status' => 'conflict'];
         }
 
-        // 2. Sender selection (§9.3).
-        $sender = $this->resolveSender($client->user_id, $payload['client_organization_id'] ?? null);
-        if (!$sender) {
-            return [
-                'status' => 'sender_not_configured',
-                'message' => 'No active sender found for this user / organization.',
-            ];
-        }
-
         $user = User::find($client->user_id);
         if (!$user) {
             // Маловероятно — api_client.user_id FK cascade. Защита на всякий случай.
             return ['status' => 'insufficient_balance', 'message' => 'User not found.'];
         }
+
+        // 2. Отправитель (05.12.2026): в личном режиме нужны данные организации пользователя — ящик система выдаёт
+        // сама (PersonalSenders); в анонимном — ничего. user_senders — только привязка для отчётности.
+        if (\App\Services\Senders\PersonalSenders::mode($user) === \App\Services\Senders\PersonalSenders::MODE_PERSONAL && !$user->client_organization_id) {
+            return [
+                'status' => 'sender_not_configured',
+                'message' => 'Organization details are not filled in: complete them in the IQOT cabinet (Settings) to send requests on your behalf.',
+            ];
+        }
+        $sender = $this->resolveSender($client->user_id, $payload['client_organization_id'] ?? null);
 
         // 3. Расчёт per-position hold (§10.3) с учётом текущего items_used в активном тарифе.
         $itemCount = count($payload['items']);
@@ -107,7 +108,7 @@ class SubmissionService
                     'idempotency_key' => $idempotencyKey,
                     'client_ref' => $payload['client_ref'] ?? null,
                     'client_organization_id' => $payload['client_organization_id'] ?? null,
-                    'sender_id' => $sender->id,
+                    'sender_id' => $sender?->id,
                     'deadline_at' => $payload['deadline_at'] ?? null,
                     'status' => 'accepted',
                     'stage' => 'inbox_buffered',

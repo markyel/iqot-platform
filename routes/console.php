@@ -126,6 +126,10 @@ Schedule::command('emails:spam-reject-guard')
     ->everyTwoHours()
     ->withoutOverlapping();
 
+// Личные ящики клиентов (05.12.2026): выдать отсутствующие, заменить отключённые гвардами; резерв ящиков без истории.
+Schedule::command('senders:personal-check')->everyFifteenMinutes()->withoutOverlapping();
+Schedule::command('emails:replenish-reserve')->hourly()->withoutOverlapping();
+
 // Курсы ЦБ РФ для пересчёта цен поставщиков в рубли (PDF-отчёт; до сбоя — n8n). ЦБ публикует курс на завтра днём.
 Schedule::command('currency:update-rates')->dailyAt('08:05')->timezone('Europe/Moscow')->withoutOverlapping();
 Schedule::command('currency:update-rates')->dailyAt('16:05')->timezone('Europe/Moscow')->withoutOverlapping();

@@ -34,6 +34,7 @@ class User extends Authenticatable implements FilamentUser
         'is_admin',
         'settings',
         'sender_id',
+        'send_mode',
         'client_organization_id',
         'balance',
         'promo_code_id',

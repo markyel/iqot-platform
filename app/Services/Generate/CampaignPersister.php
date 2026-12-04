@@ -204,6 +204,10 @@ class CampaignPersister
     public function writableSuppliers(array $suppliers, array $itemIds, int $senderId): array
     {
         $window = max(0, (int) config('services.email_generate.sender_recipient_days', 7));
+        // Личный ящик клиента пишет своим поставщикам без недельной ротации (05.12.2026).
+        if ($senderId > 0 && DB::connection(self::CONN)->table('senders')->where('id', $senderId)->value('pool') === \App\Support\Senders\SenderPool::PERSONAL) {
+            $window = 0;
+        }
 
         return array_values(array_filter($suppliers, fn ($s) => !$this->alreadyContacted($itemIds, (int) ($s['id'] ?? 0))
             && !($window > 0 && $this->senderEmailedRecently($senderId, (string) ($s['email'] ?? ''), $window))

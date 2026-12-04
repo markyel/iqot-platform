@@ -24,6 +24,8 @@ class ExternalRequest extends Model
         'notes',
         'completed_at',
         'is_customer_request',
+        'send_mode',
+        'sender_id',
         'customer_company',
         'customer_contact_person',
         'customer_email',

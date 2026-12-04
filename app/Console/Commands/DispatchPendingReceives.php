@@ -32,7 +32,7 @@ class DispatchPendingReceives extends Command
         }
 
         // Ящики «ящик на батч» пересылают почту в общий info@ домена и сами её не хранят.
-        $senders = SenderPool::onlyMain(DB::connection('reports')->table('senders'))
+        $senders = SenderPool::receivable(DB::connection('reports')->table('senders'))
             ->where('is_active', 1)
             ->whereNotNull('imap_server')
             ->where('imap_server', '!=', '')

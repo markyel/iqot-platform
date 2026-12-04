@@ -15,6 +15,9 @@ final class SenderPool
     public const MAIN = 'main';
     public const ALIAS = 'alias';
 
+    /** Личные ящики клиентов (05.12.2026): только заявки своего пользователя, общий план их не раздаёт. */
+    public const PERSONAL = 'personal';
+
     private static ?bool $hasColumn = null;
 
     public static function hasColumn(): bool
@@ -33,6 +36,16 @@ final class SenderPool
     {
         if (self::hasColumn()) {
             $query->where(fn ($q) => $q->whereNull($col)->orWhere($col, self::MAIN));
+        }
+
+        return $query;
+    }
+
+    /** Ящики, чью почту читает приём: основные и личные (у ветки «ящик на батч» — свой приём). */
+    public static function receivable($query, string $col = 'pool')
+    {
+        if (self::hasColumn()) {
+            $query->where(fn ($q) => $q->whereNull($col)->orWhereIn($col, [self::MAIN, self::PERSONAL]));
         }
 
         return $query;

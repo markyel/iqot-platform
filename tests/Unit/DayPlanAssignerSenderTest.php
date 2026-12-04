@@ -72,4 +72,19 @@ class DayPlanAssignerSenderTest extends TestCase
         $this->assertLessThanOrEqual(4, max($per));
         $this->assertCount(10, $plan);
     }
+
+    /** Личный ящик (05.12.2026): несколько писем одному поставщику за день с одного ящика — по разным позициям. */
+    public function test_personal_sender_may_write_same_supplier_twice(): void
+    {
+        $positions = [100 => ['request_id' => 1, 'urgency' => 1.0], 101 => ['request_id' => 1, 'urgency' => 1.0]];
+        $pool = [100 => [1], 101 => [1]];
+        $emails = [1 => 's1@x.ru'];
+        $args = fn (bool $same) => (new DayPlanAssigner())->plan($positions, $pool, [], [], $emails, [7 => 10], ['s1@x.ru' => 5], [], 1,
+            $d, $st, false, false, [], 0, $same);
+
+        $this->assertCount(1, $args(false), 'обычный ящик: одно письмо поставщику, второе — завтра');
+        $personal = $args(true);
+        $this->assertCount(2, $personal);
+        $this->assertSame([7, 7], array_column($personal, 'sender_id'));
+    }
 }

@@ -29,6 +29,38 @@
         </div>
     @endif
 
+    {{-- Режим рассылки (05.12.2026): личный ящик с подписью организации или анонимно с ящиков пула. --}}
+    @php $mode = $user->send_mode === 'anonymous' ? 'anonymous' : 'personal'; @endphp
+    <div class="card" style="margin-bottom: var(--space-6);">
+        <div class="card-header">
+            <h3 style="margin: 0; font-size: var(--text-lg); font-weight: 600; display: flex; align-items: center; gap: var(--space-2);">
+                <i data-lucide="send" class="icon-md"></i>
+                Режим рассылки
+            </h3>
+        </div>
+        <div class="card-body" style="display: flex; gap: var(--space-6); align-items: center; flex-wrap: wrap;">
+            <form method="POST" action="{{ route('admin.users.sender.mode', $user) }}" style="display: flex; gap: var(--space-4); align-items: center; flex-wrap: wrap;">
+                @csrf
+                <label style="display: flex; gap: var(--space-2); align-items: center;">
+                    <input type="radio" name="send_mode" value="personal" @checked($mode === 'personal')>
+                    <span><b>Личный</b> — с выделенного ящика, от имени организации пользователя</span>
+                </label>
+                <label style="display: flex; gap: var(--space-2); align-items: center;">
+                    <input type="radio" name="send_mode" value="anonymous" @checked($mode === 'anonymous')>
+                    <span><b>Анонимный</b> — на каждую заявку один живой ящик пула, без имени заказчика</span>
+                </label>
+                <x-button type="submit" variant="primary" icon="save">Сохранить</x-button>
+            </form>
+            @if($mode === 'personal')
+                <form method="POST" action="{{ route('admin.users.sender.reissue', $user) }}"
+                      onsubmit="return confirm('Текущий ящик перестанет рассылать, пользователь получит новый из резерва. Продолжить?')">
+                    @csrf
+                    <x-button type="submit" variant="secondary" icon="refresh-cw">Выдать новый ящик</x-button>
+                </form>
+            @endif
+        </div>
+    </div>
+
 
     @if($sender)
         {{-- Sender существует --}}

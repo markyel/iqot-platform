@@ -230,6 +230,136 @@ class MailboxReplenisher
         return $res;
     }
 
+    /** Ролевые адреса личных ящиков: ящик подписывается именем клиента, адрес на чужую фамилию выглядел бы странно. */
+    private const RESERVE_LOCALS = ['zakupki', 'snab', 'zakaz', 'snabzhenie', 'postavki', 'omts', 'mto', 'tender', 'zayavki', 'supply',
+        'purchase', 'procurement', 'order', 'zakupka', 'snabgenie', 'kp', 'zapros', 'office'];
+
+    /**
+     * Резерв личных ящиков клиентов (05.12.2026): держим reserve_target свободных строк reports.reserved_emails.
+     * Новые — через API поставщика на живых доменах (как пополнение пула, без доменов из гварда Mail.ru и ветки
+     * «ящик на батч»), не больше reserve_per_run за прогон и per_domain_max ящиков на домен (вместе с резервом).
+     *
+     * @return array{free:int, target:int, plan:array<string,int>, created:string[], errors:string[]}
+     */
+    public function replenishReserve(bool $dryRun = false): array
+    {
+        $cfg = (array) config('services.mailbox_replenish', []);
+        $pcfg = (array) config('services.personal_senders', []);
+        $target = max(0, (int) ($pcfg['reserve_target'] ?? 10));
+        // В норму идут ящики вне списка гварда Mail.ru: остальные — запас на крайний случай (их письма на Mail.ru стоят).
+        $free = count(app(PersonalSenders::class)->goodReserve());
+        $res = ['free' => $free, 'target' => $target, 'plan' => [], 'created' => [], 'errors' => []];
+        $deficit = $target - $free;
+        $providers = array_values(array_filter($this->providers, fn (MailboxProvider $p) => $p->isConfigured()));
+        if ($deficit <= 0 || $providers === []) {
+            return $res;
+        }
+        $maxSpam = (float) ($cfg['max_spam_pct'] ?? 3);
+        $minSent = max(1, (int) ($cfg['min_sent'] ?? 50));
+        $perDomainMax = max(1, (int) ($cfg['per_domain_max'] ?? 8));
+        $health = DomainHealth::byDomain(max(1, (int) ($cfg['health_days'] ?? 7)));
+        $mailru = array_flip(array_map('mb_strtolower', (array) config('services.email_dispatch.mailru_blocked_sender_domains', [])));
+        try {
+            $aliasDomains = DB::table('alias_domains')->pluck('domain')->map(fn ($d) => mb_strtolower((string) $d))->flip()->all();
+        } catch (\Throwable) {
+            $aliasDomains = [];
+        }
+        $reserveByDomain = [];
+        foreach (app(PersonalSenders::class)->reserveQuery()->pluck('email') as $e) {
+            $d = mb_strtolower((string) substr(strrchr((string) $e, '@'), 1));
+            $reserveByDomain[$d] = ($reserveByDomain[$d] ?? 0) + 1;
+        }
+        $domains = [];
+        $owner = [];
+        $accountRoom = [];
+        foreach ($health as $d => $h) {
+            if (isset($aliasDomains[$d]) || isset($mailru[$d]) || !DomainHealth::isLive($h, $maxSpam, $minSent) || !checkdnsrr($d, 'MX')) {
+                continue;
+            }
+            $p = null;
+            foreach ($providers as $candidate) {
+                if ($candidate->manages($d)) {
+                    $p = $candidate;
+                    break;
+                }
+            }
+            if ($p === null) {
+                continue;
+            }
+            $acc = $p->account($d);
+            if (!array_key_exists($acc, $accountRoom) && ($room = $p->roomLeft($d)) !== null) {
+                $accountRoom[$acc] = $room;
+            }
+            $owner[$d] = $p;
+            $domains[$d] = ['occupied' => $h['working'] + $h['disabled'] + ($reserveByDomain[$d] ?? 0), 'spam_pct' => $h['spam_pct'],
+                'max' => $perDomainMax, 'account' => $acc];
+        }
+        $res['plan'] = self::allocate($deficit, $domains, max(0, (int) ($pcfg['reserve_per_run'] ?? 4)), $perDomainMax, $accountRoom);
+        if ($dryRun) {
+            return $res;
+        }
+        foreach ($res['plan'] as $d => $n) {
+            for ($i = 0; $i < $n; $i++) {
+                try {
+                    $res['created'][] = $this->createReserve($owner[$d], $d);
+                } catch (\Throwable $e) {
+                    $res['errors'][] = "{$d}: " . $e->getMessage();
+                    Log::error('MailboxReplenisher: ящик резерва не создан', ['domain' => $d, 'provider' => $owner[$d]->name(), 'error' => $e->getMessage()]);
+                }
+            }
+        }
+
+        return $res;
+    }
+
+    private function createReserve(MailboxProvider $provider, string $domain): string
+    {
+        $taken = [];
+        foreach ($provider->mailboxes($domain) as $local) {
+            $taken[mb_strtolower((string) $local)] = true;
+        }
+        foreach (DB::connection('reports')->table('senders')->where('email', 'like', '%@' . $domain)->pluck('email') as $e) {
+            $taken[mb_strtolower(strstr((string) $e, '@', true))] = true;
+        }
+        foreach (DB::connection('reports')->table('reserved_emails')->where('email', 'like', '%@' . $domain)->pluck('email') as $e) {
+            $taken[mb_strtolower(strstr((string) $e, '@', true))] = true;
+        }
+        $local = null;
+        foreach (self::RESERVE_LOCALS as $base) {
+            for ($n = 0; $n < 10 && $local === null; $n++) {
+                $cand = $n === 0 ? $base : $base . ($n + 1);
+                if (!isset($taken[$cand])) {
+                    $local = $cand;
+                }
+            }
+            if ($local !== null) {
+                break;
+            }
+        }
+        $local ??= 'zakupki' . random_int(100, 999);
+        $password = $provider->password();
+        [$smtpHost, $smtpPort] = array_pad(explode(':', $provider->smtp($domain), 2), 2, '465');
+        [$imapHost, $imapPort] = array_pad(explode(':', $provider->imap($domain), 2), 2, '993');
+        $provider->createMailbox($domain, $local, $password);
+        $email = $local . '@' . $domain;
+        try {
+            DB::connection('reports')->table('reserved_emails')->insert([
+                'email' => $email, 'smtp_server' => $smtpHost, 'smtp_port' => (int) $smtpPort, 'imap_server' => $imapHost, 'imap_port' => (int) $imapPort,
+                'username' => $email, 'password' => $password, 'encryption' => 'ssl', 'is_assigned' => 0, 'is_active' => 1,
+                'notes' => 'резерв личных ящиков, ' . $provider->name(), 'created_at' => now(), 'updated_at' => now(),
+            ]);
+        } catch (\Throwable $e) {
+            try {
+                $provider->dropMailbox($domain, $local);
+            } catch (\Throwable) {
+            }
+            throw $e;
+        }
+        Log::info('MailboxReplenisher: ящик резерва создан', ['email' => $email, 'provider' => $provider->name()]);
+
+        return $email;
+    }
+
     private function create(MailboxProvider $provider, string $domain): string
     {
         if (!SenderPool::hasColumn()) {

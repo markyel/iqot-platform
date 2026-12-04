@@ -31,10 +31,11 @@ class UserRequestController extends Controller
     {
         $user = Auth::user();
 
-        // Проверяем наличие sender
-        if (!$user->sender_id) {
-            return redirect()->route('cabinet.dashboard')
-                ->with('error', 'Для создания заявок необходимо настроить email-отправителя. Обратитесь к администратору для активации вашего аккаунта.');
+        // Личный режим (05.12.2026): заявки уходят от имени организации пользователя с выделенного ему ящика — нужны
+        // данные организации (ящик система выдаст сама при отправке первой заявки). Анонимный режим — ничего не нужно.
+        if (!$this->organizationReady($user)) {
+            return redirect()->route('cabinet.settings')
+                ->with('error', 'Чтобы отправлять заявки от имени вашей организации, заполните её данные: название, ИНН, адрес, контактное лицо и телефон. Почтовый ящик для рассылки система выделит автоматически.');
         }
 
         // Получаем информацию о тарифе и лимитах
@@ -156,12 +157,12 @@ class UserRequestController extends Controller
 
         $user = Auth::user();
 
-        // Проверка sender
-        if (!$user->sender_id || !$user->client_organization_id) {
+        // Личный режим — нужны данные организации (ящик выдаётся автоматически, PersonalSenders).
+        if (!$this->organizationReady($user)) {
             return response()->json([
                 'success' => false,
                 'error' => 'no_sender',
-                'message' => 'Профиль организации не настроен'
+                'message' => 'Заполните данные организации в настройках кабинета',
             ], 400);
         }
 
@@ -495,5 +496,15 @@ class UserRequestController extends Controller
         $name = preg_replace('/\.pdf$/i', '', basename((string) $report->file_path)) . '-komplekt.zip';
 
         return response()->download($zip, $name, ['Content-Type' => 'application/zip'])->deleteFileAfterSend();
+    }
+
+    /** Личный режим: организация пользователя заведена в reports (из настроек кабинета); анонимный — всегда готов. */
+    private function organizationReady($user): bool
+    {
+        if (\App\Services\Senders\PersonalSenders::mode($user) === \App\Services\Senders\PersonalSenders::MODE_ANONYMOUS) {
+            return true;
+        }
+
+        return app(\App\Services\Senders\PersonalSenders::class)->syncOrganization($user) !== null;
     }
 }

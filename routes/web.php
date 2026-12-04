@@ -276,6 +276,8 @@ Route::middleware(['auth', 'verified', 'admin'])->prefix('manage')->name('admin.
         Route::get('/edit', [\App\Http\Controllers\Admin\UserSenderController::class, 'edit'])->name('edit');
         Route::put('/', [\App\Http\Controllers\Admin\UserSenderController::class, 'update'])->name('update');
         Route::delete('/', [\App\Http\Controllers\Admin\UserSenderController::class, 'deactivate'])->name('deactivate');
+        Route::post('/mode', [\App\Http\Controllers\Admin\UserSenderController::class, 'mode'])->name('mode');
+        Route::post('/reissue', [\App\Http\Controllers\Admin\UserSenderController::class, 'reissue'])->name('reissue');
     });
 
     // Модерация заявок пользователей

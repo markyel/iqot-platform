@@ -163,7 +163,23 @@ class PlanRenderIntents extends Command
                 continue;
             }
             $batches = $grouper->group($items);
-            (new CampaignSenderAssigner())->assign($batches);
+            $assigner = new CampaignSenderAssigner();
+            $assigner->assign($batches);
+            // Заявка с закреплённым ящиком (05.12.2026): только её ящик — личный владельца или выбранный ей ящик пула.
+            $fx = DB::connection(self::CONN)->table('requests')->where('id', $rid)->first(['send_mode', 'sender_id']);
+            if ($fx && in_array($fx->send_mode, ['personal', 'anonymous'], true)) {
+                $fixed = $fx->send_mode === 'personal'
+                    ? app(\App\Services\Senders\PersonalSenders::class)->senderForPersonalRequest($rid, $fx->sender_id ? (int) $fx->sender_id : null)
+                    : ($fx->sender_id && \App\Services\Senders\PersonalSenders::healthy(DB::connection(self::CONN)->table('senders')->where('id', $fx->sender_id)->first())
+                        ? (int) $fx->sender_id : null);
+                if ($fixed === null) {
+                    continue; // ящика нет — план дня назначит / выдаст senders:personal-check
+                }
+                $profile = $assigner->fullSender($fixed);
+                foreach ($batches as $b) {
+                    $b->sender = $profile;
+                }
+            }
 
             foreach ($batches as $batch) {
                 if ($budget <= 0) {

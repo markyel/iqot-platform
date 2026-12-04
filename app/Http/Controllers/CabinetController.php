@@ -237,6 +237,8 @@ class CabinetController extends Controller
         ]);
 
         auth()->user()->update($validated);
+        // Данные организации — в reports (подпись личного ящика и письма «от имени организации», 05.12.2026).
+        app(\App\Services\Senders\PersonalSenders::class)->syncOrganization(auth()->user()->fresh());
 
         return back()->with('success', 'Настройки сохранены');
     }

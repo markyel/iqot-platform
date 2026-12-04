@@ -96,7 +96,15 @@ class PlanDayCampaign extends Command
                     ->whereColumn('fi.request_id', 'requests.id')->whereNotNull('fx.email_queue_id'));
             }
         }
-        $requests = $reqQuery->get(['id', 'offer_target', 'max_reach', 'is_customer_request', 'created_at']);
+        $requests = $reqQuery->get(['id', 'offer_target', 'max_reach', 'is_customer_request', 'created_at', 'send_mode', 'sender_id']);
+        // Режим отправки заявки (05.12.2026): personal — только личный ящик владельца, anonymous — один ящик пула на заявку,
+        // null — как раньше (ящик выбирает план по письму).
+        $reqMode = [];
+        foreach ($requests as $r) {
+            if (in_array($r->send_mode, ['personal', 'anonymous'], true)) {
+                $reqMode[(int) $r->id] = [$r->send_mode, $r->sender_id ? (int) $r->sender_id : null];
+            }
+        }
 
         $positions = [];   // itemId => мета
         $itemRows = [];    // itemId => строка позиции
@@ -235,6 +243,8 @@ class PlanDayCampaign extends Command
         $aliasGroups = [];
         $aliasRows = [];
         $aliasOnly = (bool) $this->option('alias-only');
+        // Заявки с закреплённым ящиком (личные/анонимные) в ветку не уходят.
+        $posForAlias = array_filter($positions, fn ($m) => !isset($reqMode[(int) $m['request_id']]));
         foreach (AliasBranch::claimedItemIds() as $cid => $_) {
             unset($positions[$cid], $poolMap[$cid], $itemRows[$cid], $relevantMap[$cid]);
         }
@@ -245,8 +255,8 @@ class PlanDayCampaign extends Command
             }
             $onlyAlias = $this->option('alias-items') ? array_map('intval', explode(',', (string) $this->option('alias-items'))) : null;
             $cands = $this->option('alias-force')
-                ? AliasBranch::forcedCandidates($positions, $poolMap, $onlyAlias, max(1, (int) $this->option('alias-min-pool')))
-                : AliasBranch::candidates($positions, $poolMap, $emailedCount, $onlyAlias);
+                ? AliasBranch::forcedCandidates($posForAlias, $poolMap, $onlyAlias, max(1, (int) $this->option('alias-min-pool')))
+                : AliasBranch::candidates($posForAlias, $poolMap, $emailedCount, $onlyAlias);
             $aliasGroups = AliasBranch::group($cands, $itemRows, (int) config('services.alias_exp.items_per_batch', 2));
             if ($this->option('alias-force')) {
                 // Получатели пары — объединение остаточных пулов: поставщик, которому одну из позиций уже писали,
@@ -341,7 +351,17 @@ class PlanDayCampaign extends Command
                 $homogeneous[(int) $id] = $key;
             }
         }
+        // 7a. Заявки с закреплённым ящиком — отдельным проходом на свой ящик, раньше общего плана (05.12.2026).
+        $fixedPlan = $this->planFixedSenders($reqMode, $positions, $poolMap, $relevantMap, $affinity, $supplierEmail, $senderCaps,
+            $recipientCaps, $senderRecent, $maxPerEmail, $densify, $adaptiveK, $homogeneous, $maxHomogeneous, $dry);
         $plan = (new DayPlanAssigner())->plan($positions, $poolMap, $relevantMap, $affinity, $supplierEmail, $senderCaps, $recipientCaps, $senderRecent, $maxPerEmail, $dropped, $assignStats, $densify, $adaptiveK, $homogeneous, $maxHomogeneous);
+        if ($fixedPlan !== []) {
+            $plan = array_values(array_merge($fixedPlan, $plan));
+            foreach ($plan as $i => &$p) {
+                $p['order'] = $i;
+            }
+            unset($p);
+        }
         $groupSizes = array_count_values($homogeneous);
         $this->line(sprintf('  [ДИАГ] однотипные группы: %d позиций в %d группах по 2+ (потолок %d в письме)',
             array_sum(array_filter($groupSizes, fn ($n) => $n > 1)), count(array_filter($groupSizes, fn ($n) => $n > 1)), $maxHomogeneous));
@@ -682,13 +702,104 @@ class PlanDayCampaign extends Command
     }
 
     /** @return array<int,int> senderId => остаток дневной ёмкости */
-    private function senderCaps(): array
+    /**
+     * Заявки с закреплённым ящиком (решение владельца 05.12.2026). Их позиции уходят из общего плана и раскладываются
+     * отдельно — каждая группа только на свой ящик:
+     *  - personal — текущий исправный личный ящик владельца (без недельной ротации ящик→получатель и с несколькими
+     *    письмами поставщику за день: клиент пишет своим поставщикам сам); нет ящика — заявка ждёт;
+     *  - anonymous — один ящик общего пула на заявку (строго): закреплённый, пока исправен; отключён или не назначен —
+     *    живой ящик с наибольшим остатком сегодня (по возможности не занятый другой анонимной заявкой); исправен, но
+     *    лимит дня выбран — заявка ждёт завтра.
+     * Расход капов получателей и ёмкости общих ящиков вычитается до общего плана.
+     *
+     * @return array<int,array{supplier_id:int,sender_id:int,item_ids:array<int,int>,order:int,phase:string}>
+     */
+    private function planFixedSenders(array $reqMode, array &$positions, array $poolMap, array $relevantMap, array $affinity, array $supplierEmail,
+        array &$senderCaps, array &$recipientCaps, array $senderRecent, int $maxPerEmail, bool $densify, bool $adaptiveK, array $homogeneous,
+        int $maxHomogeneous, bool $dry): array
+    {
+        if ($reqMode === []) {
+            return [];
+        }
+        $db = DB::connection(self::CONN);
+        $personal = app(\App\Services\Senders\PersonalSenders::class);
+        $bySender = [];      // senderId => [itemId => мета]
+        $personalIds = [];
+        $picked = [];        // анонимные заявки этого прогона: ящик => true
+        foreach ($reqMode as $rid => [$mode, $sid]) {
+            $items = array_filter($positions, fn ($m) => (int) $m['request_id'] === (int) $rid);
+            if ($items === []) {
+                continue;
+            }
+            foreach (array_keys($items) as $iid) {
+                unset($positions[$iid]); // в общий план — никогда
+            }
+            if ($mode === 'personal') {
+                $sid = $personal->senderForPersonalRequest((int) $rid, $sid);
+                if ($sid !== null) {
+                    $personalIds[$sid] = true;
+                } else {
+                    $this->line("  [ЛИЧНЫЕ] заявка #{$rid}: нет исправного личного ящика — ждёт выдачи (senders:personal-check)");
+                }
+            } else {
+                $healthy = $sid ? \App\Services\Senders\PersonalSenders::healthy($db->table('senders')->where('id', $sid)->first()) : false;
+                if (!$healthy) {
+                    $free = array_diff_key($senderCaps, $picked);
+                    $choose = $free !== [] ? $free : $senderCaps;
+                    arsort($choose);
+                    $new = array_key_first($choose);
+                    if ($new !== null && !$dry) {
+                        $db->table('requests')->where('id', $rid)->update(['sender_id' => (int) $new]);
+                    }
+                    $this->line("  [АНОНИМ] заявка #{$rid}: ящик " . ($sid ? "#{$sid} неисправен → " : '') . ($new !== null ? "#{$new}" : 'нет свободного'));
+                    $sid = $new !== null ? (int) $new : null;
+                }
+                if ($sid !== null) {
+                    $picked[$sid] = true;
+                }
+            }
+            if ($sid !== null) {
+                $bySender[$sid] = ($bySender[$sid] ?? []) + $items;
+            }
+        }
+        $personalCaps = $personalIds !== [] ? $this->senderCaps(array_keys($personalIds)) : [];
+        $out = [];
+        foreach ($bySender as $sid => $items) {
+            $isPersonal = isset($personalIds[$sid]);
+            $cap = (int) ($isPersonal ? ($personalCaps[$sid] ?? 0) : ($senderCaps[$sid] ?? 0));
+            if ($cap <= 0) {
+                $this->line("  [ЗАКРЕПЛЁННЫЙ ЯЩИК] #{$sid}: лимит дня выбран — " . count($items) . ' поз. ждут завтра');
+                continue;
+            }
+            $d0 = 0;
+            $st0 = [];
+            $sub = (new DayPlanAssigner())->plan($items, $poolMap, $relevantMap, $affinity, $supplierEmail, [$sid => $cap], $recipientCaps,
+                $isPersonal ? [] : $senderRecent, $maxPerEmail, $d0, $st0, $densify, $adaptiveK, $homogeneous, $maxHomogeneous, $isPersonal);
+            foreach ($sub as $p) {
+                $email = (string) ($supplierEmail[$p['supplier_id']] ?? '');
+                if (isset($recipientCaps[$email])) {
+                    $recipientCaps[$email]--;
+                }
+                if (!$isPersonal && isset($senderCaps[$sid])) {
+                    $senderCaps[$sid]--;
+                }
+                $out[] = $p;
+            }
+            $this->line(sprintf('  [%s] ящик #%d: позиций %d, писем %d (лимит %d)', $isPersonal ? 'ЛИЧНЫЙ' : 'АНОНИМ', $sid, count($items), count($sub), $cap));
+        }
+        $senderCaps = array_filter($senderCaps, fn ($c) => $c > 0);
+
+        return $out;
+    }
+
+    /** @param array<int,int>|null $ids ящики по id (личные) вместо общего пула */
+    private function senderCaps(?array $ids = null): array
     {
         $today = now()->toDateString();
         $inFlight = DB::connection(self::CONN)->table('email_queue')->where('status', 'sending')
             ->selectRaw('sender_id, COUNT(*) n')->groupBy('sender_id')->pluck('n', 'sender_id');
         $caps = [];
-        foreach (SenderPool::onlyMain(DB::connection(self::CONN)->table('senders'))
+        foreach (($ids === null ? SenderPool::onlyMain(DB::connection(self::CONN)->table('senders')) : DB::connection(self::CONN)->table('senders')->whereIn('id', $ids))
             ->where('is_active', 1)->where(function ($q) {
                 $q->whereNull('sending_disabled')->orWhere('sending_disabled', 0);
             })->where(function ($q) {

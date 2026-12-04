@@ -193,4 +193,38 @@ class UserSenderController extends Controller
             'email_templates' => count($templates['templates'] ?? []),
         ], 200, [], JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE);
     }
+
+    /** Режим рассылки пользователя (05.12.2026): personal — личный ящик и подпись организации; anonymous — ящик пула на заявку. */
+    public function mode(Request $request, User $user)
+    {
+        $mode = $request->validate(['send_mode' => 'required|in:personal,anonymous'])['send_mode'];
+        $user->forceFill(['send_mode' => $mode])->save();
+        $msg = $mode === 'anonymous'
+            ? 'Пользователь переведён в анонимный режим: новые заявки уходят с ящиков пула без имени организации.'
+            : 'Пользователь в личном режиме: заявки уходят с его личного ящика от имени организации.';
+        if ($mode === 'personal') {
+            $r = app(\App\Services\Senders\PersonalSenders::class)->ensure($user);
+            $msg .= match ($r['status']) {
+                'ok' => ' Личный ящик: #' . $r['sender_id'] . '.',
+                'no_org' => ' Нет данных организации — ящик выдадим, когда пользователь заполнит настройки.',
+                'no_reserve' => ' Резерв ящиков пуст — ящик выдадим после пополнения.',
+                default => ' Ящик не выдан: ' . ($r['message'] ?? $r['status']),
+            };
+        }
+
+        return back()->with('success', $msg);
+    }
+
+    /** Принудительно выдать пользователю новый личный ящик из резерва (текущий отключается для рассылки). */
+    public function reissue(User $user)
+    {
+        if ($user->sender_id) {
+            \Illuminate\Support\Facades\DB::connection('reports')->table('senders')->where('id', $user->sender_id)
+                ->update(['sending_disabled' => 1, 'block_reason' => 'заменён вручную админом ' . now()->format('d.m.Y'), 'updated_at' => now()]);
+        }
+        $r = app(\App\Services\Senders\PersonalSenders::class)->ensure($user->fresh());
+
+        return back()->with($r['status'] === 'ok' ? 'success' : 'error',
+            $r['status'] === 'ok' ? 'Выдан новый личный ящик #' . $r['sender_id'] . '.' : 'Новый ящик не выдан: ' . ($r['message'] ?? $r['status']));
+    }
 }
