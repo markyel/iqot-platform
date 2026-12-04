@@ -151,9 +151,34 @@ h2 span { font-weight: 400; color: #5B6573; font-size: 11px; padding-left: 8px; 
             <div class="s">{{ $p['avg'] === null ? '' : 'средняя ' . D::money(round($p['avg'])) }}</div></td>
     </tr></table>
 
-    @include('reports.request-pdf-position', ['p' => $p, 'contacts' => true, 'top' => 18])
+    @include('reports.request-pdf-position', ['p' => $p, 'contacts' => false, 'top' => 18])
 
     <div class="legend">НДС в цене: <span class="chip v1">с НДС</span>включён <span class="chip v0">без НДС</span>не включён <span class="chip vn">НДС ?</span>поставщик не указал — уточните перед заказом.@if ($d['fxUsed']) <b style="color:#1E3A5F">≈</b> — цена дана в валюте и пересчитана в рубли по курсу ЦБ РФ.@endif КП и счета, присланные поставщиками файлами, — в комплекте «отчёт + КП».</div>
+
+    {{-- Контакты — отдельной таблицей, не в строках с ценами (замечание владельца 04.12.2026). --}}
+    @if ($d['suppliers'])
+        <h2>Контакты поставщиков<span>в порядке предложений</span></h2>
+        <table class="grid">
+            <thead><tr>
+                <th>Поставщик</th>
+                <th style="width:170px">Контактное лицо</th>
+                <th style="width:150px">Телефон</th>
+                <th style="width:210px">Эл. почта</th>
+                <th style="width:170px">Сайт</th>
+            </tr></thead>
+            <tbody>
+            @foreach ($p['offers'] as $o)
+                <tr>
+                    <td><span class="sup">{{ $o['sup'] }}</span>@if ($o['win']) <span class="tag">ЛУЧШАЯ ЦЕНА</span>@endif</td>
+                    <td class="contact">{{ $o['contact'] ?: '—' }}</td>
+                    <td class="contact">{{ $o['phone'] ?: '—' }}</td>
+                    <td class="contact">{{ $o['email'] ?: '—' }}</td>
+                    <td class="contact">{{ $o['site'] ?: '—' }}</td>
+                </tr>
+            @endforeach
+            </tbody>
+        </table>
+    @endif
 @else
     <table class="kpi"><tr>
         <td class="tile dark"><div class="l">Сумма по лучшим ценам</div>
