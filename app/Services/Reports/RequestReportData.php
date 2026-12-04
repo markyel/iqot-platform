@@ -64,12 +64,6 @@ class RequestReportData
             $min = $prices ? min($prices) : null;
             $max = $prices ? max($prices) : null;
             $avg = $prices ? array_sum($prices) / count($prices) : null;
-            $alt = null;
-            if ($best && $best['vat'] !== true) {
-                foreach ($priced as $o) {
-                    if ($o['vat'] === true) { $alt = $o; break; }
-                }
-            }
             foreach ($offers as $k => &$o) {
                 $o['win'] = $best !== null && $k === 0 && $o['rub'] !== null;
                 $o['diff'] = $o['rub'] !== null && $min ? ($o['win'] ? null : (int) round(100 * ($o['rub'] - $min) / $min)) : null;
@@ -87,6 +81,14 @@ class RequestReportData
                 unset($sup);
             }
             unset($o);
+            // Лучшее и «лучшее с НДС» — из уже рассчитанных предложений (с суммой и отметками).
+            $best = $best !== null ? $offers[0] : null;
+            $alt = null;
+            if ($best && $best['vat'] !== true) {
+                foreach ($offers as $o) {
+                    if ($o['rub'] !== null && $o['vat'] === true) { $alt = $o; break; }
+                }
+            }
 
             $offersCnt += count($offers);
             if ($best) {
