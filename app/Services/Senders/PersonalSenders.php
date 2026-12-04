@@ -197,12 +197,32 @@ class PersonalSenders
             return [isset($mailru[$d]) ? 1 : 0, $live ? 0 : 1, (int) $m->id];
         };
 
-        return $db->transaction(function () use ($db, $user, $old, $rank) {
-            $free = $this->reserveQuery()->lockForUpdate()->get();
-            if ($free->isEmpty()) {
-                return null;
+        // Кандидат проверяется входом по SMTP через релей (как при отправке); не вошли — снимаем с резерва, берём следующий.
+        $pickedId = null;
+        foreach ($this->reserveQuery()->get()->sort(fn ($a, $b) => $rank($a) <=> $rank($b)) as $cand) {
+            $check = app(RelayHttpMailer::class)->testSmtp([
+                'smtp_server' => (string) $cand->smtp_server, 'smtp_port' => (int) ($cand->smtp_port ?: 465),
+                'smtp_user' => (string) ($cand->username ?: $cand->email), 'smtp_password' => (string) $cand->password,
+                'smtp_encryption' => in_array($cand->encryption, ['ssl', 'tls'], true) ? $cand->encryption : 'ssl', 'timeout' => 15,
+            ]);
+            if ($check === null || $check['ok']) { // релей недоступен — без проверки (её заменит гвард ящиков)
+                $pickedId = (int) $cand->id;
+                break;
             }
-            $mailbox = $free->sort(fn ($a, $b) => $rank($a) <=> $rank($b))->first();
+            $db->table('reserved_emails')->where('id', $cand->id)->update(['is_active' => 0, 'updated_at' => now(),
+                'notes' => mb_substr(trim(($cand->notes ? $cand->notes . '; ' : '') . 'не прошёл проверку SMTP ' . now()->format('d.m.Y') . ': ' . ($check['error'] ?? '')), 0, 1000)]);
+            Log::warning('PersonalSenders: ящик резерва не прошёл проверку', ['email' => $cand->email, 'error' => $check['error'] ?? null]);
+            sleep(2);
+        }
+        if ($pickedId === null) {
+            return null;
+        }
+
+        return $db->transaction(function () use ($db, $user, $old, $pickedId) {
+            $mailbox = $this->reserveQuery()->where('id', $pickedId)->lockForUpdate()->first();
+            if ($mailbox === null) {
+                return null; // занят параллельно — выдаст следующий прогон
+            }
             $now = now();
             $enc = in_array($mailbox->encryption, ['ssl', 'tls'], true) ? $mailbox->encryption : 'ssl';
             $exclude = array_map('intval', (array) config('services.sender_import.template_exclude_ids', []));
