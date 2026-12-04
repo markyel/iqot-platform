@@ -46,7 +46,7 @@ class RequestPdfReport
         [$rates, $ratesDate] = self::rates();
         $pdf = Pdf::loadView('reports.request-pdf', [
             'd' => RequestReportData::build($externalRequest, $customerName, now('Europe/Moscow'), (int) ($asked->suppliers ?? 0), $rates, $ratesDate),
-        ])->setPaper('a4', 'landscape');
+        ])->setPaper('a4', 'landscape')->setOption(['isPhpEnabled' => true]); // «стр. N из M» — скрипт страницы в шаблоне
 
         Report::where('request_id', $localRequestId)->whereNotNull('pdf_content')->delete();
         $report = Report::create([

@@ -46,7 +46,7 @@ h1 { margin: 14px 0 3px; font-size: 23px; line-height: 1.2; font-weight: 700; co
 .tile .l { font-size: 9.5px; color: #5B6573; text-transform: uppercase; letter-spacing: .5px; font-weight: 600; }
 .tile .v { font-size: 22px; line-height: 1.15; font-weight: 700; color: #17202B; margin-top: 5px; white-space: nowrap; }
 .tile .v small { font-size: 13px; font-weight: 600; color: #5B6573; }
-.tile .v .chip { font-size: 9px; vertical-align: 4px; margin-left: 4px; }
+.tile .v .chip { font-size: 9px; vertical-align: middle; margin-left: 6px; }
 .tile .s { font-size: 10.5px; color: #5B6573; margin-top: 3px; white-space: nowrap; }
 .kpi td.tile.dark { background: #1E3A5F; }
 .tile.dark .l, .tile.dark .s { color: #C9D7E8; }
@@ -77,13 +77,12 @@ h2 span { font-weight: 400; color: #5B6573; font-size: 11px; padding-left: 8px; 
 .legend .chip { margin: 0 3px 0 8px; }
 .foot { position: fixed; left: 0; right: 0; bottom: -36px; border-top: 1px solid #E3E7ED; padding-top: 6px; font-size: 9.5px; color: #5B6573; }
 .foot td { vertical-align: top; }
-.pn:after { content: "стр. " counter(page) " из " counter(pages); }
 .pos { margin-top: 12px; }
 .pos.keep { page-break-inside: avoid; }
 .pos-h td { background: #F3F6FA; padding: 8px 10px; vertical-align: middle; }
 .pos-h td.first { border-radius: 6px 0 0 6px; width: 30px; padding-right: 0; }
 .pos-h td.lastc { border-radius: 0 6px 6px 0; text-align: right; white-space: nowrap; color: #5B6573; font-size: 10.5px; }
-.num { display: block; width: 26px; height: 26px; line-height: 26px; border-radius: 5px; background: #1E3A5F; color: #FFFFFF; font-weight: 700; font-size: 12px; text-align: center; }
+.num { display: block; width: 26px; height: 19px; padding-top: 7px; line-height: 1; border-radius: 5px; background: #1E3A5F; color: #FFFFFF; font-weight: 700; font-size: 12px; text-align: center; }
 .pos-name { font-size: 12.5px; font-weight: 600; color: #17202B; line-height: 1.3; }
 .pos-meta { font-size: 10.5px; color: #5B6573; margin-top: 1px; }
 .offers th { padding-top: 8px; }
@@ -102,10 +101,19 @@ h2 span { font-weight: 400; color: #5B6573; font-size: 11px; padding-left: 8px; 
 </style>
 </head>
 <body>
+{{-- «iqot.ru · стр. N из M» справа в подвале: общее число страниц dompdf знает только в скрипте страницы. --}}
+<script type="text/php">
+if (isset($pdf)) {
+    $f = $fontMetrics->getFont('Golos Text', 'normal') ?: $fontMetrics->getFont('DejaVu Sans', 'normal');
+    $size = 7.1;
+    $w = $fontMetrics->getTextWidth('iqot.ru · стр. 88 из 88', $f, $size);
+    $pdf->page_text($pdf->get_width() - 30 - $w, $pdf->get_height() - 29.5, 'iqot.ru · стр. {PAGE_NUM} из {PAGE_COUNT}', $f, $size, [0.357, 0.396, 0.451]);
+}
+</script>
 
 <div class="foot"><table><tr>
     <td>Цены — как указали поставщики, за единицу; сумма = цена × количество из заявки. Отчёт IQOT по заявке {{ $d['number'] }}.</td>
-    <td class="r">iqot.ru · <span class="pn"></span></td>
+    <td class="r" style="width:110px"></td>
 </tr></table></div>
 
 <table class="mast"><tr>
@@ -149,7 +157,7 @@ h2 span { font-weight: 400; color: #5B6573; font-size: 11px; padding-left: 8px; 
         <td class="tile"><div class="l">Предложений с ценой</div><div class="v">{{ $t['offers'] }}</div><div class="s">{{ $asked1 }} {{ $askedTxt }}</div></td><td class="gap"></td>
         <td class="tile"><div class="l">Разброс цен за {{ $unit }}</div>
             <div class="v">{{ $p['min'] === null ? '—' : ($p['pricedCount'] > 1 ? D::plain($p['min']) . ' – ' . D::plain($p['max']) : D::money($p['min'])) }}</div>
-            <div class="s">{{ $p['avg'] === null ? '' : 'средняя ' . D::money($p['avg']) }}</div></td>
+            <div class="s">{{ $p['avg'] === null ? '' : 'средняя ' . D::money(round($p['avg'])) }}</div></td>
     </tr></table>
 
     @include('reports.request-pdf-position', ['p' => $p, 'contacts' => true, 'top' => 18])
@@ -161,7 +169,7 @@ h2 span { font-weight: 400; color: #5B6573; font-size: 11px; padding-left: 8px; 
             <div class="v">{{ $t['fxBest'] ? '≈' . $nb : '' }}{{ D::money($t['best']) }}</div>
             <div class="s">{{ $t['bestVat'] }} из {{ $t['covered'] }} — с НДС{{ $t['fxBest'] ? ' · ' . $t['fxBest'] . ' — из валюты' : '' }}</div></td><td class="gap"></td>
         <td class="tile acc"><div class="l">Экономия к средней цене</div>
-            <div class="v">{{ D::money($t['save']) }}</div>
+            <div class="v">{{ D::money(round($t['save'])) }}</div>
             <div class="s">на {{ $t['savePct'] }}% ниже средних цен</div></td><td class="gap"></td>
         <td class="tile"><div class="l">Предложений с ценой</div><div class="v">{{ $t['offers'] }}</div>
             <div class="s">от {{ $t['sups'] }} {{ D::plural($t['sups'], 'поставщика', 'поставщиков', 'поставщиков') }} (запрошено {{ $d['asked'] }})</div></td><td class="gap"></td>
@@ -197,8 +205,8 @@ h2 span { font-weight: 400; color: #5B6573; font-size: 11px; padding-left: 8px; 
                     </td>
                     <td class="r sum">{{ $sumOf($b) }}</td>
                     <td><span class="sup">{{ $b['sup'] }}</span><div class="mt10">{{ $b['days'] ? 'срок ' . D::days($b['days']) : 'срок не указан' }}</div></td>
-                    <td class="r">{{ $p['pricedCount'] > 1 ? D::plain($p['min']) . ' – ' . D::plain($p['max']) : D::plain($p['min']) }}<div class="mt10">средняя {{ D::plain($p['avg']) }}</div></td>
-                    <td class="r">{{ $p['pricedCount'] > 1 ? D::money(($p['avg'] - $p['min']) * $p['qty']) : '—' }}</td>
+                    <td class="r">{{ $p['pricedCount'] > 1 ? D::plain($p['min']) . ' – ' . D::plain($p['max']) : D::plain($p['min']) }}<div class="mt10">средняя {{ D::plain(round($p['avg'])) }}</div></td>
+                    <td class="r">{{ $p['pricedCount'] > 1 ? D::money(round(($p['avg'] - $p['min']) * $p['qty'])) : '—' }}</td>
                 @else
                     <td class="r mt" colspan="5">{{ count($p['offers']) ? 'цены только в валюте без курса' : 'предложений с ценой пока нет' }}</td>
                     <td class="r mt">—</td>
@@ -210,7 +218,7 @@ h2 span { font-weight: 400; color: #5B6573; font-size: 11px; padding-left: 8px; 
             <td colspan="4">Итого по лучшим ценам</td>
             <td class="r">{{ $t['fxBest'] ? '≈' . $nb : '' }}{{ D::money($t['best']) }}</td>
             <td colspan="2"></td>
-            <td class="r" style="color:#B84D00">{{ D::money($t['save']) }}</td>
+            <td class="r" style="color:#B84D00">{{ D::money(round($t['save'])) }}</td>
         </tr>
         </tbody>
     </table>
