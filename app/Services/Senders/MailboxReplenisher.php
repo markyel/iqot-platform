@@ -272,8 +272,26 @@ class MailboxReplenisher
         $domains = [];
         $owner = [];
         $accountRoom = [];
+        // Кандидаты: живые домены и засеваемые домены поставщиков (новый домен без истории — до seed_per_domain ящиков,
+        // 05.12.2026: Beget API недоступен, резерв растёт на новых доменах Timeweb/REG.RU).
+        $seedMax = max(0, min($perDomainMax, (int) ($cfg['seed_per_domain'] ?? 2)));
+        $cands = [];
         foreach ($health as $d => $h) {
-            if (isset($aliasDomains[$d]) || isset($mailru[$d]) || !DomainHealth::isLive($h, $maxSpam, $minSent) || !checkdnsrr($d, 'MX')) {
+            if (DomainHealth::isLive($h, $maxSpam, $minSent)) {
+                $cands[$d] = ['h' => $h, 'max' => $perDomainMax];
+            }
+        }
+        foreach ($providers as $p) {
+            foreach ($p->seedDomains() as $d) {
+                $h = $health[$d] ?? ['sent' => 0, 'spam_pct' => 0.0, 'working' => 0, 'disabled' => 0];
+                if (!isset($cands[$d]) && $h['sent'] < $minSent && $h['spam_pct'] <= $maxSpam) {
+                    $cands[$d] = ['h' => $h, 'max' => $seedMax];
+                }
+            }
+        }
+        foreach ($cands as $d => $c) {
+            $h = $c['h'];
+            if (isset($aliasDomains[$d]) || isset($mailru[$d]) || !checkdnsrr($d, 'MX')) {
                 continue;
             }
             $p = null;
@@ -292,7 +310,7 @@ class MailboxReplenisher
             }
             $owner[$d] = $p;
             $domains[$d] = ['occupied' => $h['working'] + $h['disabled'] + ($reserveByDomain[$d] ?? 0), 'spam_pct' => $h['spam_pct'],
-                'max' => $perDomainMax, 'account' => $acc];
+                'max' => $c['max'], 'account' => $acc];
         }
         $res['plan'] = self::allocate($deficit, $domains, max(0, (int) ($pcfg['reserve_per_run'] ?? 4)), $perDomainMax, $accountRoom);
         if ($dryRun) {
