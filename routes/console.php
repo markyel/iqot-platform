@@ -225,6 +225,13 @@ Schedule::command('emails:plan-day')
     ->weekdays()
     ->runInBackground()
     ->withoutOverlapping();
+// Дневной прогон для заявок, пришедших после утреннего плана (ни одного письма ещё нет) — 04.12.2026.
+Schedule::command('emails:plan-day --fresh-only')
+    ->dailyAt('13:00')
+    ->timezone('Europe/Moscow')
+    ->weekdays()
+    ->runInBackground()
+    ->withoutOverlapping();
 
 // Авто-закрытие зависших вопросов к автору: спустя N дней (по умолч. 4) без ответа
 // автора шлём поставщику «информации нет» и закрываем вопрос. Дозированно (--limit).

@@ -56,6 +56,7 @@ class PlanDayCampaign extends Command
         {--alias-limit= : Потолок батчей ветки «ящик на батч» за прогон (по умолчанию — дневной бюджет ящиков)}
         {--alias-force : (ручной запуск) в ветку и позиции вне доли и уже разосланные части пула — письма только остаточному пулу (≥ --alias-min-pool)}
         {--alias-min-pool=20 : С --alias-force — минимум ещё не опрошенных поставщиков у позиции}
+        {--fresh-only : Только заявки, по которым ещё не собрано ни одного письма (дневной прогон 13:00)}
         {--force : Запустить при выключенном флаге}';
 
     protected $description = 'Фаза 2: построить дневной план рассылки (позиции→пулы→Яндекс→аффинность→назначатель)';
@@ -87,6 +88,13 @@ class PlanDayCampaign extends Command
             // Техническая заявка мониторинга (Ф3) — адресные проверочные письма, не пул.
             $reqQuery->where('source', '!=', 'monitoring');
             PositionCoverage::whereHasFreshItems($reqQuery, $freshSince);
+            // Дневной прогон (04.12.2026, решение владельца): заявка, пришедшая после утреннего плана, получает первые
+            // письма в тот же день, а не на следующее рабочее утро; уже начатые заявки — только утренним планом.
+            if ($this->option('fresh-only')) {
+                $reqQuery->whereNotExists(fn ($q) => $q->from('request_items as fi')
+                    ->join('request_item_responses as fx', 'fx.request_item_id', '=', 'fi.id')
+                    ->whereColumn('fi.request_id', 'requests.id')->whereNotNull('fx.email_queue_id'));
+            }
         }
         $requests = $reqQuery->get(['id', 'offer_target', 'max_reach', 'is_customer_request', 'created_at']);
 
