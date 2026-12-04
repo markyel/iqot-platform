@@ -101,15 +101,6 @@ h2 span { font-weight: 400; color: #5B6573; font-size: 11px; padding-left: 8px; 
 </style>
 </head>
 <body>
-{{-- «iqot.ru · стр. N из M» справа в подвале: общее число страниц dompdf знает только в скрипте страницы. --}}
-<script type="text/php">
-if (isset($pdf)) {
-    $f = $fontMetrics->getFont('Golos Text', 'normal') ?: $fontMetrics->getFont('DejaVu Sans', 'normal');
-    $size = 7.1;
-    $w = $fontMetrics->getTextWidth('iqot.ru · стр. 88 из 88', $f, $size);
-    $pdf->page_text($pdf->get_width() - 30 - $w, $pdf->get_height() - 29.5, 'iqot.ru · стр. {PAGE_NUM} из {PAGE_COUNT}', $f, $size, [0.357, 0.396, 0.451]);
-}
-</script>
 
 <div class="foot"><table><tr>
     <td>Цены — как указали поставщики, за единицу; сумма = цена × количество из заявки. Отчёт IQOT по заявке {{ $d['number'] }}.</td>
@@ -271,5 +262,17 @@ if (isset($pdf)) {
 @endif
 
 <div class="end">Все цены указаны в рублях (₽).@if ($d['fxUsed']) Цены в иностранной валюте пересчитаны по курсу ЦБ РФ{{ $d['ratesDate'] ? ' на ' . $d['ratesDate']->format('d.m.Y') : '' }} и отмечены знаком ≈.@endif<br><b>iqot.ru</b> — Intelligent Quotation &amp; Offer Tracking</div>
+{{-- «iqot.ru · стр. N из M» справа в подвале: общее число страниц dompdf знает только в скрипте,
+     и скрипт обходит уже свёрстанные страницы — поэтому он в самом конце документа. --}}
+<script type="text/php">
+if (isset($pdf)) {
+    $pdf->page_script(function ($num, $count, $canvas, $fm) {
+        $f = $fm->getFont('Golos Text', 'normal') ?: $fm->getFont('DejaVu Sans', 'normal');
+        $text = "iqot.ru · стр. {$num} из {$count}";
+        $w = $fm->getTextWidth($text, $f, 7.1);
+        $canvas->text($canvas->get_width() - 30 - $w, $canvas->get_height() - 27.3, $text, $f, 7.1, [0.357, 0.396, 0.451]);
+    });
+}
+</script>
 </body>
 </html>
