@@ -20,7 +20,7 @@
         <table class="grid offers">
             <thead><tr>
                 <th style="width:18px">#</th>
-                <th style="width:{{ $contacts ? 200 : 190 }}px">{{ $contacts ? 'Поставщик и контакты' : 'Поставщик' }}</th>
+                <th style="width:{{ $supW ?? ($contacts ? 200 : 190) }}px">{{ $contacts ? 'Поставщик и контакты' : 'Поставщик' }}</th>
                 <th class="r" style="width:84px">Цена за ед.</th>
                 <th class="r" style="width:58px">К лучшей</th>
                 <th class="r" style="width:92px">Сумма</th>

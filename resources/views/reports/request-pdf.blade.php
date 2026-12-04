@@ -30,7 +30,7 @@
 @font-face { font-family: 'Golos Text'; font-style: normal; font-weight: {{ $w }}; src: url('{{ $font($w) }}') format('truetype'); }
 @endif
 @endforeach
-@page { margin: 30px 40px 52px 40px; }
+@page { margin: 30px 40px 44px 40px; }
 body { margin: 0; color: #17202B; font-family: 'Golos Text', 'DejaVu Sans', Arial, sans-serif; font-size: 11px; line-height: 1.38; }
 table { border-collapse: collapse; width: 100%; }
 .mast td { padding: 0 0 9px; vertical-align: bottom; border-bottom: 2px solid #1E3A5F; }
@@ -46,7 +46,7 @@ h1 { margin: 14px 0 3px; font-size: 23px; line-height: 1.2; font-weight: 700; co
 .tile .l { font-size: 9.5px; color: #5B6573; text-transform: uppercase; letter-spacing: .5px; font-weight: 600; }
 .tile .v { font-size: 22px; line-height: 1.15; font-weight: 700; color: #17202B; margin-top: 5px; white-space: nowrap; }
 .tile .v small { font-size: 13px; font-weight: 600; color: #5B6573; }
-.tile .v .chip { font-size: 9px; vertical-align: middle; margin-left: 6px; }
+.tile .v .chip { font-size: 9px; margin-left: 6px; }
 .tile .s { font-size: 10.5px; color: #5B6573; margin-top: 3px; white-space: nowrap; }
 .kpi td.tile.dark { background: #1E3A5F; }
 .tile.dark .l, .tile.dark .s { color: #C9D7E8; }
@@ -67,7 +67,7 @@ h2 span { font-weight: 400; color: #5B6573; font-size: 11px; padding-left: 8px; 
 .best { font-weight: 700; color: #B84D00; }
 .sum { font-weight: 600; }
 .alt { font-size: 10px; color: #5B6573; margin-top: 2px; white-space: nowrap; }
-.chip { display: inline-block; font-size: 8.5px; line-height: 1.3; font-weight: 600; padding: 1px 5px; border-radius: 3px; white-space: nowrap; }
+.chip { display: inline; font-size: 8.5px; line-height: 1.3; font-weight: 600; padding: 1px 5px; border-radius: 3px; white-space: nowrap; }
 .v1 { background: #E6EEF7; color: #1E3A5F; }
 .v0 { background: #EEF0F3; color: #4A5361; }
 .vn { background: #FFFFFF; border: 1px dashed #8C95A1; color: #4A5361; padding: 0 4px; }
@@ -75,7 +75,7 @@ h2 span { font-weight: 400; color: #5B6573; font-size: 11px; padding-left: 8px; 
 .tot td { border-bottom: none; border-top: 1.5px solid #1E3A5F; font-weight: 700; padding-top: 7px; }
 .legend { margin-top: 8px; font-size: 10px; color: #5B6573; }
 .legend .chip { margin: 0 3px 0 8px; }
-.foot { position: fixed; left: 0; right: 0; bottom: -36px; border-top: 1px solid #E3E7ED; padding-top: 6px; font-size: 9.5px; color: #5B6573; }
+.foot { position: fixed; left: 0; right: 0; bottom: -30px; border-top: 1px solid #E3E7ED; padding-top: 6px; font-size: 9.5px; color: #5B6573; }
 .foot td { vertical-align: top; }
 .pos { margin-top: 12px; }
 .pos.keep { page-break-inside: avoid; }
@@ -93,6 +93,11 @@ h2 span { font-weight: 400; color: #5B6573; font-size: 11px; padding-left: 8px; 
 .grp td { background: #FFFFFF; padding: 12px 6px 4px; border-bottom: 1px solid #C9D3DF; font-size: 9.5px; font-weight: 700; color: #1E3A5F; text-transform: uppercase; letter-spacing: .4px; }
 .pills .p { display: inline-block; min-width: 16px; text-align: center; font-size: 9.5px; font-weight: 700; padding: 1px 4px; border-radius: 3px; background: #FFF0E3; color: #B84D00; margin: 0 2px 2px 0; }
 .contact { font-size: 10.5px; line-height: 1.45; }
+.compact td { padding: 2px 6px; }
+.single h1 { margin-top: 10px; }
+.single .kpi { margin-top: 10px; }
+.single .legend { margin-top: 6px; }
+.compact th { padding-bottom: 3px; }
 .end { margin-top: 16px; padding-top: 8px; border-top: 1px solid #E3E7ED; text-align: center; color: #5B6573; font-size: 10px; line-height: 1.5; }
 .end b { color: #1E3A5F; font-weight: 600; }
 .fx { font-size: 10px; color: #5B6573; margin-top: 2px; white-space: nowrap; }
@@ -100,7 +105,7 @@ h2 span { font-weight: 400; color: #5B6573; font-size: 11px; padding-left: 8px; 
 .page-break { page-break-before: always; }
 </style>
 </head>
-<body>
+<body class="{{ $d['single'] ? 'single' : '' }}">
 
 <div class="foot"><table><tr>
     <td>Цены — как указали поставщики, за единицу; сумма = цена × количество из заявки. Отчёт IQOT по заявке {{ $d['number'] }}.</td>
@@ -151,26 +156,24 @@ h2 span { font-weight: 400; color: #5B6573; font-size: 11px; padding-left: 8px; 
             <div class="s">{{ $p['avg'] === null ? '' : 'средняя ' . D::money(round($p['avg'])) }}</div></td>
     </tr></table>
 
-    @include('reports.request-pdf-position', ['p' => $p, 'contacts' => false, 'top' => 18])
+    @include('reports.request-pdf-position', ['p' => $p, 'contacts' => false, 'top' => 10, 'supW' => 150])
 
     <div class="legend">НДС в цене: <span class="chip v1">с НДС</span>включён <span class="chip v0">без НДС</span>не включён <span class="chip vn">НДС ?</span>поставщик не указал — уточните перед заказом.@if ($d['fxUsed']) <b style="color:#1E3A5F">≈</b> — цена дана в валюте и пересчитана в рубли по курсу ЦБ РФ.@endif КП и счета, присланные поставщиками файлами, — в комплекте «отчёт + КП».</div>
 
     {{-- Контакты — отдельной таблицей, не в строках с ценами (замечание владельца 04.12.2026). --}}
     @if ($d['suppliers'])
-        <h2>Контакты поставщиков<span>в порядке предложений</span></h2>
-        <table class="grid">
+        <h2 style="margin:8px 0 4px">Контакты поставщиков<span>в порядке предложений</span></h2>
+        <table class="grid compact">
             <thead><tr>
                 <th>Поставщик</th>
-                <th style="width:170px">Контактное лицо</th>
-                <th style="width:150px">Телефон</th>
-                <th style="width:210px">Эл. почта</th>
-                <th style="width:170px">Сайт</th>
+                <th style="width:170px">Телефон</th>
+                <th style="width:240px">Эл. почта</th>
+                <th style="width:200px">Сайт</th>
             </tr></thead>
             <tbody>
             @foreach ($p['offers'] as $o)
                 <tr>
-                    <td><span class="sup">{{ $o['sup'] }}</span>@if ($o['win']) <span class="tag">ЛУЧШАЯ ЦЕНА</span>@endif</td>
-                    <td class="contact">{{ $o['contact'] ?: '—' }}</td>
+                    <td><span class="sup">{{ $o['sup'] }}</span>@if ($o['contact'] !== '') <span class="mt10">· {{ $o['contact'] }}</span>@endif</td>
                     <td class="contact">{{ $o['phone'] ?: '—' }}</td>
                     <td class="contact">{{ $o['email'] ?: '—' }}</td>
                     <td class="contact">{{ $o['site'] ?: '—' }}</td>
@@ -286,7 +289,7 @@ h2 span { font-weight: 400; color: #5B6573; font-size: 11px; padding-left: 8px; 
     @endif
 @endif
 
-<div class="end">Все цены указаны в рублях (₽).@if ($d['fxUsed']) Цены в иностранной валюте пересчитаны по курсу ЦБ РФ{{ $d['ratesDate'] ? ' на ' . $d['ratesDate']->format('d.m.Y') : '' }} и отмечены знаком ≈.@endif<br><b>iqot.ru</b> — Intelligent Quotation &amp; Offer Tracking</div>
+<div class="end"{!! $d['single'] ? ' style="margin-top:8px;padding-top:5px"' : '' !!}>Все цены указаны в рублях (₽).@if ($d['fxUsed']) Цены в иностранной валюте пересчитаны по курсу ЦБ РФ{{ $d['ratesDate'] ? ' на ' . $d['ratesDate']->format('d.m.Y') : '' }} и отмечены знаком ≈.@endif<br><b>iqot.ru</b> — Intelligent Quotation &amp; Offer Tracking</div>
 {{-- «iqot.ru · стр. N из M» справа в подвале: общее число страниц dompdf знает только в скрипте,
      и скрипт обходит уже свёрстанные страницы — поэтому он в самом конце документа. --}}
 <script type="text/php">
@@ -295,7 +298,7 @@ if (isset($pdf)) {
         $f = $fm->getFont('Golos Text', 'normal') ?: $fm->getFont('DejaVu Sans', 'normal');
         $text = "iqot.ru · стр. {$num} из {$count}";
         $w = $fm->getTextWidth($text, $f, 7.1);
-        $canvas->text($canvas->get_width() - 30 - $w, $canvas->get_height() - 27.3, $text, $f, 7.1, [0.357, 0.396, 0.451]);
+        $canvas->text($canvas->get_width() - 30 - $w, $canvas->get_height() - 22.8, $text, $f, 7.1, [0.357, 0.396, 0.451]);
     });
 }
 </script>
