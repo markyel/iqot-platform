@@ -39,6 +39,10 @@
                             <i data-lucide="download" style="width: 1rem; height: 1rem;"></i>
                             Скачать PDF
                         </a>
+                        <a href="{{ route('admin.manage.requests.download-pack', $externalRequest->id) }}" title="ZIP: отчёт PDF и КП, счета из ответов поставщиков" style="background: var(--primary-600); color: white; text-decoration: none; padding: 0.5rem 1rem; border-radius: var(--radius-md); font-weight: 600; display: inline-flex; align-items: center; gap: 0.5rem;">
+                            <i data-lucide="package" style="width: 1rem; height: 1rem;"></i>
+                            Скачать комплект (отчёт + КП)
+                        </a>
                         <form action="{{ route('admin.manage.requests.generate-pdf', $externalRequest->id) }}" method="POST" style="display: inline;">
                             @csrf
                             <button type="submit" style="background: var(--warning-600); color: white; border: none; padding: 0.5rem 1rem; border-radius: var(--radius-md); font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; gap: 0.5rem;">

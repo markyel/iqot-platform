@@ -480,4 +480,20 @@ class UserRequestController extends Controller
             ->header('Content-Type', 'application/pdf')
             ->header('Content-Disposition', 'attachment; filename="' . basename($report->file_path) . '"');
     }
+
+    /**
+     * Скачать комплект: PDF-отчёт + документы из ответов поставщиков (КП, счета) одним ZIP.
+     */
+    public function downloadPackReport($id)
+    {
+        $request = Auth::user()->requests()->findOrFail($id);
+        $report = Report::where('request_id', $request->id)->where('status', 'ready')->whereNotNull('pdf_content')->first();
+        if (!$request->main_db_request_id || !$report || ($report->pdf_expires_at && $report->pdf_expires_at->isPast())) {
+            return back()->with('error', 'Сначала сформируйте PDF отчет.');
+        }
+        $zip = app(\App\Services\Reports\RequestPdfReport::class)->pack($report, (int) $request->main_db_request_id);
+        $name = preg_replace('/\.pdf$/i', '', basename((string) $report->file_path)) . '-komplekt.zip';
+
+        return response()->download($zip, $name, ['Content-Type' => 'application/zip'])->deleteFileAfterSend();
+    }
 }

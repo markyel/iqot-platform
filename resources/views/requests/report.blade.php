@@ -249,6 +249,9 @@
                         <a href="{{ route('cabinet.my.requests.download-pdf', $request->id) }}" style="background: #10b981; color: white; padding: 0.5rem 1rem; border-radius: 6px; text-decoration: none; font-weight: 600;">
                             Скачать PDF
                         </a>
+                        <a href="{{ route('cabinet.my.requests.download-pack', $request->id) }}" title="ZIP: отчёт PDF и КП, счета из ответов поставщиков" style="background: #2563eb; color: white; padding: 0.5rem 1rem; border-radius: 6px; text-decoration: none; font-weight: 600;">
+                            Скачать комплект (отчёт + КП)
+                        </a>
                         <form action="{{ route('cabinet.my.requests.generate-pdf', $request->id) }}" method="POST" style="display: inline;">
                             @csrf
                             <button type="submit" style="background: #f59e0b; color: white; padding: 0.5rem 1rem; border-radius: 6px; border: none; font-weight: 600; cursor: pointer;">
