@@ -11,6 +11,12 @@
 @once
 @push('styles')
 <style>
+/* Цвета бейджей вкладок (в токенах есть только статусы заявок). */
+.badge-success { background: var(--success-100); color: var(--success-700); }
+.badge-error { background: var(--error-100); color: var(--error-700); }
+.badge-warning { background: var(--warning-100); color: var(--warning-700); }
+.badge-info { background: var(--info-100); color: var(--info-700); }
+.badge-secondary { background: var(--neutral-100); color: var(--neutral-600); }
 /* «Ход выполнения» на телефоне: общий стиль .table превращает строки в карточки с подписями из data-label;
    у таблиц вкладок подписей нет — оставляем обычную таблицу с прокруткой вбок. Карточки — только .table-cards. */
 @media (max-width: 768px) {
@@ -23,6 +29,7 @@
   .progress-nav ~ * .table:not(.table-cards) th { padding: var(--space-2); white-space: nowrap; }
   .progress-nav ~ * .table:not(.table-cards) td::before { content: none; }
   .progress-nav ~ * .table:not(.table-cards) td { white-space: nowrap; }
+  .progress-nav ~ * .table.table-kv td { white-space: normal; overflow-wrap: anywhere; }
   .progress-nav ~ * .table:not(.table-cards) td.wrap { white-space: normal; min-width: 220px; }
   .progress-nav ~ * .table.table-cards { display: block; }
   .progress-nav ~ * .table-cards td:last-child { justify-content: space-between; }

@@ -44,7 +44,7 @@
             <div class="card">
                 <div class="card-header"><h3 class="card-title">Ящик</h3></div>
                 <div class="card-body">
-                    <table class="table" style="font-size: var(--text-sm);"><tbody>
+                    <table class="table table-kv" style="font-size: var(--text-sm);"><tbody>
                         <tr><td>#</td><td>{{ $s->id }}</td></tr>
                         <tr><td>Состояние</td><td>
                             <span class="badge {{ ['ready' => 'badge-success', 'paused' => 'badge-warning', 'disabled' => 'badge-error', 'inactive' => 'badge-secondary'][$state] }}">{{ MD::STATES[$state] }}</span>
