@@ -316,8 +316,11 @@ class MailboxReplenisher
                 $accountRoom[$acc] = $room;
             }
             $owner[$d] = $p;
+            // Домен только под резерв — без места на аккаунте (05.12.2026, решение владельца): ящик резерва ничего не шлёт,
+            // а выданные клиентам соблюдают суточный лимит аккаунта при рассылке (SmtpServerCaps).
+            $reserveOnly = in_array($d, (array) config('services.personal_senders.reserve_domains', []), true);
             $domains[$d] = ['occupied' => $h['working'] + $h['disabled'] + ($reserveByDomain[$d] ?? 0), 'spam_pct' => $h['spam_pct'],
-                'max' => $c['max'], 'account' => $acc];
+                'max' => $c['max'], 'account' => $reserveOnly ? null : $acc];
         }
         $res['plan'] = self::allocate($deficit, $domains, max(0, (int) ($pcfg['reserve_per_run'] ?? 4)), $perDomainMax, $accountRoom);
         if ($dryRun) {

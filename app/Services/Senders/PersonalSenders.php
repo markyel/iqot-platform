@@ -198,8 +198,14 @@ class PersonalSenders
         };
 
         // Кандидат проверяется входом по SMTP через релей (как при отправке); не вошли — снимаем с резерва, берём следующий.
+        // Ящик с домена резерва (новый домен) — только при опубликованной DKIM: без подписи письма с нового домена уходят в спам.
+        $reserveDomains = array_flip((array) config('services.personal_senders.reserve_domains', []));
         $pickedId = null;
         foreach ($this->reserveQuery()->get()->sort(fn ($a, $b) => $rank($a) <=> $rank($b)) as $cand) {
+            $cd = mb_strtolower((string) substr(strrchr((string) $cand->email, '@'), 1));
+            if (isset($reserveDomains[$cd]) && !self::hasDkim($cd)) {
+                continue;
+            }
             $check = app(RelayHttpMailer::class)->testSmtp([
                 'smtp_server' => (string) $cand->smtp_server, 'smtp_port' => (int) ($cand->smtp_port ?: 465),
                 'smtp_user' => (string) ($cand->username ?: $cand->email), 'smtp_password' => (string) $cand->password,
@@ -294,6 +300,27 @@ class PersonalSenders
             'updated_at' => now(),
         ]);
         $db->table('email_batches')->where('sender_id', $oldId)->whereIn('status', ['pending', 'queued'])->update(['sender_id' => $newId]);
+    }
+
+    /** @var array<string,bool> */
+    private static array $dkim = [];
+
+    /** DKIM опубликована (типовые селекторы почтовых сервисов: Timeweb — dkim). */
+    public static function hasDkim(string $domain): bool
+    {
+        if (!array_key_exists($domain, self::$dkim)) {
+            self::$dkim[$domain] = false;
+            foreach (['dkim', 'mail', 'default', 'timeweb', 'beget', 'regru'] as $sel) {
+                foreach ((array) @dns_get_record("{$sel}._domainkey.{$domain}", DNS_TXT) as $r) {
+                    if (str_contains(strtolower((string) ($r['txt'] ?? '')), 'p=')) {
+                        self::$dkim[$domain] = true;
+                        break 2;
+                    }
+                }
+            }
+        }
+
+        return self::$dkim[$domain];
     }
 
     private static function normalizePhone(?string $phone): ?string
