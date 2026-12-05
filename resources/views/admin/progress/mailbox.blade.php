@@ -60,7 +60,6 @@
                         <tr><td>SMTP</td><td>{{ $s->smtp_server }}:{{ $s->smtp_port }} ({{ $v['provider'] }})</td></tr>
                         <tr><td>IMAP</td><td>{{ $s->imap_server ?: '—' }}{{ $s->imap_port ? ':' . $s->imap_port : '' }}</td></tr>
                         <tr><td>Заведён</td><td>{{ $msk($s->created_at) }}</td></tr>
-                        @if ($s->notes)<tr><td>Заметки</td><td>{{ $s->notes }}</td></tr>@endif
                     </tbody></table>
                 </div>
             </div>
