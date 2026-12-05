@@ -22,7 +22,11 @@
   .progress-nav ~ * .table:not(.table-cards) td { display: table-cell; padding: var(--space-2); border-bottom: 1px solid var(--neutral-100); }
   .progress-nav ~ * .table:not(.table-cards) th { padding: var(--space-2); white-space: nowrap; }
   .progress-nav ~ * .table:not(.table-cards) td::before { content: none; }
+  .progress-nav ~ * .table:not(.table-cards) td { white-space: nowrap; }
+  .progress-nav ~ * .table:not(.table-cards) td.wrap { white-space: normal; min-width: 220px; }
+  .progress-nav ~ * .table.table-cards { display: block; }
   .progress-nav ~ * .table-cards td:last-child { justify-content: space-between; }
+  .progress-nav ~ * .table-cards td::before { text-align: left; }
   .progress-nav ~ * .table-cards td:last-child::before { display: block; }
   .progress-nav ~ * .table-cards td > .cell { text-align: right; min-width: 0; overflow-wrap: anywhere; }
 }

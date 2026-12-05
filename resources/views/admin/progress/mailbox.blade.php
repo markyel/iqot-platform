@@ -140,10 +140,10 @@
                         <tr>
                             <td>{{ $m->id }}</td>
                             <td>{{ $m->to_email }}</td>
-                            <td>{{ \Illuminate\Support\Str::limit((string) $m->subject, 60) }}</td>
+                            <td class="wrap">{{ \Illuminate\Support\Str::limit((string) $m->subject, 60) }}</td>
                             <td><span class="badge {{ $statusBadge[$m->status] ?? 'badge-secondary' }}">{{ $m->status }}</span>@if ($m->retry_count) · повтор {{ $m->retry_count }}@endif</td>
                             <td>{{ $msk($m->sent_at) }}</td>
-                            <td style="max-width: 320px; color: var(--color-text-muted);" title="{{ $m->error_message }}">{{ \Illuminate\Support\Str::limit((string) $m->error_message, 90) }}</td>
+                            <td class="wrap" style="max-width: 320px; color: var(--color-text-muted);" title="{{ $m->error_message }}">{{ \Illuminate\Support\Str::limit((string) $m->error_message, 90) }}</td>
                         </tr>
                     @empty
                         <tr><td colspan="6" style="color: var(--color-text-muted);">Писем нет.</td></tr>
@@ -164,7 +164,7 @@
                             <td>{{ $msk($b->created_at) }}</td>
                             <td>{{ $b->failed_recipient ?: '—' }}</td>
                             <td><span class="badge {{ $b->bounce_reason === 'spam' ? 'badge-error' : 'badge-secondary' }}">{{ ['spam' => 'спам', 'permanent' => 'адреса нет'][$b->bounce_reason] ?? ($b->bounce_reason ?: '—') }}</span></td>
-                            <td style="max-width: 520px; color: var(--color-text-muted);">{{ \Illuminate\Support\Str::limit(preg_replace('/\s+/u', ' ', (string) $b->body_text), 200) }}</td>
+                            <td class="wrap" style="max-width: 520px; color: var(--color-text-muted);">{{ \Illuminate\Support\Str::limit(preg_replace('/\s+/u', ' ', (string) $b->body_text), 200) }}</td>
                         </tr>
                     @empty
                         <tr><td colspan="4" style="color: var(--color-text-muted);">Отказов нет.</td></tr>
@@ -186,7 +186,7 @@
                             <td>{{ $p->scope === 'mailbox' ? 'этот ящик' : 'домен ' . $p->sender_domain }}</td>
                             <td>{{ $msk($p->paused_until) }}</td>
                             <td>{{ $p->signals }}</td>
-                            <td style="color: var(--color-text-muted);">{{ \Illuminate\Support\Str::limit((string) $p->last_reason, 100) }}</td>
+                            <td class="wrap" style="color: var(--color-text-muted);">{{ \Illuminate\Support\Str::limit((string) $p->last_reason, 100) }}</td>
                         </tr>
                     @empty
                         <tr><td colspan="5" style="color: var(--color-text-muted);">Пауз нет.</td></tr>
