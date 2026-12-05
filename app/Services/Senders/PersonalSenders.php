@@ -198,12 +198,12 @@ class PersonalSenders
         };
 
         // Кандидат проверяется входом по SMTP через релей (как при отправке); не вошли — снимаем с резерва, берём следующий.
-        // Ящик с домена резерва (новый домен) — только при опубликованной DKIM: без подписи письма с нового домена уходят в спам.
-        $reserveDomains = array_flip((array) config('services.personal_senders.reserve_domains', []));
+        // Ящик, заведённый пополнением резерва (домены поставщиков с API), — только при опубликованной DKIM: без подписи письма
+        // с нового домена уходят в спам. Старые ящики резерва (январь, Beget) — без этой проверки.
         $pickedId = null;
         foreach ($this->reserveQuery()->get()->sort(fn ($a, $b) => $rank($a) <=> $rank($b)) as $cand) {
             $cd = mb_strtolower((string) substr(strrchr((string) $cand->email, '@'), 1));
-            if (isset($reserveDomains[$cd]) && !self::hasDkim($cd)) {
+            if (str_starts_with((string) $cand->notes, 'резерв личных ящиков') && !self::hasDkim($cd)) {
                 continue;
             }
             $check = app(RelayHttpMailer::class)->testSmtp([

@@ -141,9 +141,10 @@ class MailboxReplenisher
         $domains = [];
         $owner = [];
         $accountRoom = [];
-        $reserveOnly = array_flip((array) config('services.personal_senders.reserve_domains', []));
+        // Ящики резерва личных ящиков делят домен с общим пулом (05.12.2026): потолок домена — по всем ящикам вместе.
+        $reserveByDomain = self::reserveByDomain();
         foreach ($candidates as $d => $c) {
-            if (isset($reserveOnly[$d]) || !checkdnsrr($d, 'MX')) {
+            if (!checkdnsrr($d, 'MX')) {
                 continue;
             }
             $p = null;
@@ -162,7 +163,7 @@ class MailboxReplenisher
             }
             $owner[$d] = $p;
             $res['providers'][$d] = $p->name();
-            $domains[$d] = ['occupied' => $c['h']['working'] + $c['h']['disabled'], 'spam_pct' => $c['h']['spam_pct'], 'max' => $c['max'], 'account' => $acc];
+            $domains[$d] = ['occupied' => $c['h']['working'] + $c['h']['disabled'] + ($reserveByDomain[$d] ?? 0), 'spam_pct' => $c['h']['spam_pct'], 'max' => $c['max'], 'account' => $acc];
         }
         $res['plan'] = self::allocate($res['deficit'], $domains, $perDay, $perDomainMax, $accountRoom);
         if ($dryRun) {
@@ -231,6 +232,27 @@ class MailboxReplenisher
         return $res;
     }
 
+    /**
+     * Ящики домена вне общего пула (учёт здоровья доменов их не видит): свободные ящики резерва и выданные клиентам
+     * личные (пул personal, рабочие). Нужны для общего потолка домена.
+     *
+     * @return array<string,int> домен => ящиков
+     */
+    private static function reserveByDomain(): array
+    {
+        $out = [];
+        $emails = app(PersonalSenders::class)->reserveQuery()->pluck('email')->all();
+        foreach (DB::connection('reports')->table('senders')->where('pool', SenderPool::PERSONAL)->where('is_active', 1)->pluck('email') as $e) {
+            $emails[] = $e;
+        }
+        foreach ($emails as $e) {
+            $d = mb_strtolower((string) substr(strrchr((string) $e, '@'), 1));
+            $out[$d] = ($out[$d] ?? 0) + 1;
+        }
+
+        return $out;
+    }
+
     /** Ролевые адреса личных ящиков: ящик подписывается именем клиента, адрес на чужую фамилию выглядел бы странно. */
     private const RESERVE_LOCALS = ['zakupki', 'snab', 'zakaz', 'snabzhenie', 'postavki', 'omts', 'mto', 'tender', 'zayavki', 'supply',
         'purchase', 'procurement', 'order', 'zakupka', 'snabgenie', 'kp', 'zapros', 'office'];
@@ -265,11 +287,7 @@ class MailboxReplenisher
         } catch (\Throwable) {
             $aliasDomains = [];
         }
-        $reserveByDomain = [];
-        foreach (app(PersonalSenders::class)->reserveQuery()->pluck('email') as $e) {
-            $d = mb_strtolower((string) substr(strrchr((string) $e, '@'), 1));
-            $reserveByDomain[$d] = ($reserveByDomain[$d] ?? 0) + 1;
-        }
+        $reserveByDomain = self::reserveByDomain();
         $domains = [];
         $owner = [];
         $accountRoom = [];
@@ -288,12 +306,6 @@ class MailboxReplenisher
                 if (!isset($cands[$d]) && $h['sent'] < $minSent && $h['spam_pct'] <= $maxSpam) {
                     $cands[$d] = ['h' => $h, 'max' => $seedMax];
                 }
-            }
-        }
-        foreach ((array) config('services.personal_senders.reserve_domains', []) as $d) {
-            $h = $health[$d] ?? ['sent' => 0, 'spam_pct' => 0.0, 'working' => 0, 'disabled' => 0];
-            if ($h['spam_pct'] <= $maxSpam || $h['sent'] < $minSent) {
-                $cands[$d] = ['h' => $h, 'max' => $perDomainMax];
             }
         }
         foreach ($cands as $d => $c) {
@@ -316,11 +328,10 @@ class MailboxReplenisher
                 $accountRoom[$acc] = $room;
             }
             $owner[$d] = $p;
-            // Домен только под резерв — без места на аккаунте (05.12.2026, решение владельца): ящик резерва ничего не шлёт,
-            // а выданные клиентам соблюдают суточный лимит аккаунта при рассылке (SmtpServerCaps).
-            $reserveOnly = in_array($d, (array) config('services.personal_senders.reserve_domains', []), true);
+            // Ящик резерва ничего не шлёт — место на аккаунте не занимает (решение владельца 05.12.2026); выданные клиентам
+            // соблюдают суточный лимит аккаунта при рассылке (SmtpServerCaps). Потолок домена — вместе с общим пулом.
             $domains[$d] = ['occupied' => $h['working'] + $h['disabled'] + ($reserveByDomain[$d] ?? 0), 'spam_pct' => $h['spam_pct'],
-                'max' => $c['max'], 'account' => $reserveOnly ? null : $acc];
+                'max' => $c['max'], 'account' => null];
         }
         $res['plan'] = self::allocate($deficit, $domains, max(0, (int) ($pcfg['reserve_per_run'] ?? 4)), $perDomainMax, $accountRoom);
         if ($dryRun) {

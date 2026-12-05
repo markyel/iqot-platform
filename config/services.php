@@ -319,8 +319,6 @@ return [
         'reserve_target' => (int) env('EMAILS_PERSONAL_RESERVE_TARGET', 10),
         'reserve_per_run' => (int) env('EMAILS_PERSONAL_RESERVE_PER_RUN', 4),
         'reserve_enabled' => (bool) env('EMAILS_PERSONAL_RESERVE_ENABLED', true),
-        // Домены только под резерв личных ящиков: общий пул их не берёт, резерв заполняет до per_domain_max.
-        'reserve_domains' => array_values(array_filter(array_map(fn ($d) => mb_strtolower(trim($d)), explode(',', (string) env('EMAILS_PERSONAL_RESERVE_DOMAINS', ''))))),
     ],
     'email_sender_revival' => [
         'enabled' => (bool) env('EMAILS_REVIVAL_ENABLED', false),
