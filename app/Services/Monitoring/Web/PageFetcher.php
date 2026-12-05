@@ -141,7 +141,11 @@ class PageFetcher
                     ->get(rtrim($origin, '/') . '/robots.txt');
                 if ($response->status() === 200 && strlen($response->body()) < 500_000
                     && !preg_match('/<html[\s>]/i', substr($response->body(), 0, 500))) {
-                    return $response->body();
+                    // robots в windows-1251 (комментарии по-русски) не ложился в кеш-таблицу utf8mb4: 1366 на каждой
+                    // проверке сайта, ~25 тыс. ошибок за 05.12.2026.
+                    $body = $response->body();
+
+                    return mb_check_encoding($body, 'UTF-8') ? $body : mb_convert_encoding($body, 'UTF-8', 'Windows-1251');
                 }
             } catch (\Throwable) {
                 // Нет robots — всё разрешено.
