@@ -15,6 +15,13 @@
 
 @section('title', 'Ящики')
 
+@push('styles')
+<style>
+.mbx-mobile { display: none; }
+@media (max-width: 768px) { .mbx-mobile { display: inline; } .table-cards .mbx-desktop { display: none !important; } }
+</style>
+@endpush
+
 @section('content')
     <x-page-header title="Ящики" description="Все почтовые ящики рассылки: пул, состояние, лимиты, отправки, ответы, спам-отказы и ошибки за 7 и 30 дней; резерв личных ящиков." />
     @include('admin.progress._nav')
@@ -67,7 +74,11 @@
                 <label style="display: grid; gap: 4px; font-size: var(--text-sm);">Поиск
                     <input type="text" name="q" value="{{ $filters['q'] ?? '' }}" class="input" placeholder="адрес, имя, причина">
                 </label>
-                <input type="hidden" name="sort" value="{{ $filters['sort'] ?? '' }}">
+                <label style="display: grid; gap: 4px; font-size: var(--text-sm);">Сортировка
+                    <select name="sort" class="input">
+                        @foreach (['' => 'по номеру', 'today' => 'отправлено сегодня', 'sent7' => 'отправлено за 7 дн', 'sent30' => 'отправлено за 30 дн', 'reply' => 'доля ответов', 'spam' => 'доля спама', 'errors' => 'ошибки', 'last' => 'последняя отправка'] as $k => $label)<option value="{{ $k }}" @selected(($filters['sort'] ?? '') === $k)>{{ $label }}</option>@endforeach
+                    </select>
+                </label>
                 <x-button type="submit" variant="primary" icon="filter">Показать</x-button>
                 <a href="{{ route('admin.progress.mailboxes') }}" class="btn">Сбросить</a>
             </div>
@@ -76,7 +87,7 @@
         <div class="card" style="margin-bottom: var(--space-6);">
             <div class="card-header"><h3 class="card-title">Ящики · {{ count($v['rows']) }}</h3></div>
             <div class="table-container">
-                <table class="table" style="font-size: var(--text-sm);">
+                <table class="table table-cards" style="font-size: var(--text-sm);">
                     <thead><tr>
                         <th><a href="{{ $qs(['sort' => null]) }}">#</a></th>
                         <th>Ящик</th>
@@ -86,7 +97,7 @@
                         <th style="text-align: right;"><a href="{{ $qs(['sort' => 'today']) }}">Сегодня / лимит</a></th>
                         <th style="text-align: right;">В очереди</th>
                         <th style="text-align: right;"><a href="{{ $qs(['sort' => 'sent7']) }}">Отпр. 7 дн</a></th>
-                        <th style="text-align: right;"><a href="{{ $qs(['sort' => 'sent30']) }}">30 дн</a></th>
+                        <th class="mbx-desktop" style="text-align: right;"><a href="{{ $qs(['sort' => 'sent30']) }}">30 дн</a></th>
                         <th style="text-align: right;"><a href="{{ $qs(['sort' => 'reply']) }}">Ответы 7 дн</a></th>
                         <th style="text-align: right;"><a href="{{ $qs(['sort' => 'spam']) }}">Спам 7 дн</a></th>
                         <th style="text-align: right;"><a href="{{ $qs(['sort' => 'errors']) }}">Ошибки 7 дн</a></th>
@@ -95,35 +106,35 @@
                     <tbody>
                     @forelse ($v['rows'] as $r)
                         <tr>
-                            <td>{{ $r['id'] }}</td>
-                            <td>
+                            <td data-label="#"><div class="cell">{{ $r['id'] }}</div></td>
+                            <td data-label="Ящик"><div class="cell">
                                 <a href="{{ route('admin.progress.mailbox', $r['id']) }}"><b>{{ $r['email'] }}</b></a>
                                 <div style="color: var(--color-text-muted);">{{ $r['name'] }}@if ($r['template']) · {{ $r['template'] }}@endif</div>
-                            </td>
-                            <td>
+                            </div></td>
+                            <td data-label="Пул"><div class="cell">
                                 {{ MD::POOLS[$r['pool']] ?? $r['pool'] }}
                                 @if ($r['owner'])<div style="color: var(--color-text-muted);">{{ $r['owner']->email }}</div>
                                 @elseif ($r['pool'] === 'personal')<div style="color: var(--color-text-muted);">заменён</div>@endif
-                            </td>
-                            <td>
+                            </div></td>
+                            <td data-label="Домен"><div class="cell">
                                 {{ $r['domain'] }}
                                 <div style="color: var(--color-text-muted);">{{ $r['provider'] }}@if ($r['domain_spam'] !== null) · спам домена {{ $pct($r['domain_spam']) }}@endif @if ($r['mailru']) · <span title="письма на Mail.ru стоят (гвард)">Mail.ru ✕</span>@endif</div>
-                            </td>
-                            <td>
+                            </div></td>
+                            <td data-label="Состояние"><div class="cell">
                                 <span class="badge {{ $stateBadge[$r['state']] }}">{{ MD::STATES[$r['state']] }}</span>
                                 @if ($r['state'] === 'paused')<div style="color: var(--color-text-muted);">до {{ $msk($r['blocked_until']) }}</div>@endif
                                 @if ($r['reason'] !== '' && in_array($r['state'], ['disabled', 'inactive', 'paused'], true))
                                     <div style="color: var(--color-text-muted); max-width: 260px;" title="{{ $r['reason'] }}">{{ \Illuminate\Support\Str::limit($r['reason'], 70) }}</div>
                                 @endif
-                            </td>
-                            <td style="text-align: right;">{{ $fmt($r['today']) }} / {{ $fmt($r['limit']) }}</td>
-                            <td style="text-align: right;">{{ $r['pending'] ? $fmt($r['pending']) : '—' }}</td>
-                            <td style="text-align: right;">{{ $fmt($r['s7']) }}</td>
-                            <td style="text-align: right;">{{ $fmt($r['s30']) }}</td>
-                            <td style="text-align: right;">{{ $r['r7'] ? $fmt($r['r7']) . ' (' . $pct($r['reply7']) . ')' : '—' }}</td>
-                            <td style="text-align: right; {{ ($r['spam7pct'] ?? 0) > 3 ? 'color: var(--red-600); font-weight: 600;' : '' }}">{{ $r['spam7'] ? $fmt($r['spam7']) . ' (' . $pct($r['spam7pct']) . ')' : '—' }}</td>
-                            <td style="text-align: right; {{ $r['errors7'] > 0 ? 'color: var(--red-600);' : '' }}">{{ $r['errors7'] ?: '—' }}</td>
-                            <td>{{ $msk($r['last_sent']) }}</td>
+                            </div></td>
+                            <td data-label="Сегодня / лимит" style="text-align: right;"><div class="cell">{{ $fmt($r['today']) }} / {{ $fmt($r['limit']) }}</div></td>
+                            <td data-label="В очереди" style="text-align: right;"><div class="cell">{{ $r['pending'] ? $fmt($r['pending']) : '—' }}</div></td>
+                            <td data-label="Отпр. 7 / 30 дн" style="text-align: right;"><div class="cell">{{ $fmt($r['s7']) }}<span class="mbx-mobile"> / {{ $fmt($r['s30']) }}</span></div></td>
+                            <td data-label="30 дн" class="mbx-desktop" style="text-align: right;"><div class="cell">{{ $fmt($r['s30']) }}</div></td>
+                            <td data-label="Ответы 7 дн" style="text-align: right;"><div class="cell">{{ $r['r7'] ? $fmt($r['r7']) . ' (' . $pct($r['reply7']) . ')' : '—' }}</div></td>
+                            <td data-label="Спам 7 дн" style="text-align: right; {{ ($r['spam7pct'] ?? 0) > 3 ? 'color: var(--red-600); font-weight: 600;' : '' }}"><div class="cell">{{ $r['spam7'] ? $fmt($r['spam7']) . ' (' . $pct($r['spam7pct']) . ')' : '—' }}</div></td>
+                            <td data-label="Ошибки 7 дн" style="text-align: right; {{ $r['errors7'] > 0 ? 'color: var(--red-600);' : '' }}"><div class="cell">{{ $r['errors7'] ?: '—' }}</div></td>
+                            <td data-label="Последняя"><div class="cell">{{ $msk($r['last_sent']) }}</div></td>
                         </tr>
                     @empty
                         <tr><td colspan="13" style="color: var(--color-text-muted);">Нет ящиков под фильтр.</td></tr>

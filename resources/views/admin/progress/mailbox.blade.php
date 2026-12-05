@@ -40,7 +40,7 @@
             <x-stat-card value="{{ $fmt($tot['dead']) }} / {{ $fmt($tot['errors']) }}" label="Мёртвые адреса / ошибки отправки" icon="alert-triangle" icon-type="error" />
         </div>
 
-        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: var(--space-5); margin-bottom: var(--space-6);">
+        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); gap: var(--space-5); margin-bottom: var(--space-6);">
             <div class="card">
                 <div class="card-header"><h3 class="card-title">Ящик</h3></div>
                 <div class="card-body">
