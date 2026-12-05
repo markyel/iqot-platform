@@ -352,16 +352,15 @@ class MailboxReplenisher
         foreach (DB::connection('reports')->table('reserved_emails')->where('email', 'like', '%@' . $domain)->pluck('email') as $e) {
             $taken[mb_strtolower(strstr((string) $e, '@', true))] = true;
         }
+        // Сначала все ролевые имена без номера (zakupki, snab, zakaz…), номер — только когда имена кончились.
         $local = null;
-        foreach (self::RESERVE_LOCALS as $base) {
-            for ($n = 0; $n < 10 && $local === null; $n++) {
+        for ($n = 0; $n < 10 && $local === null; $n++) {
+            foreach (self::RESERVE_LOCALS as $base) {
                 $cand = $n === 0 ? $base : $base . ($n + 1);
                 if (!isset($taken[$cand])) {
                     $local = $cand;
+                    break;
                 }
-            }
-            if ($local !== null) {
-                break;
             }
         }
         $local ??= 'zakupki' . random_int(100, 999);
