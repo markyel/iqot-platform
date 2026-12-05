@@ -48,6 +48,23 @@ class ProgressController extends Controller
         return view('admin.progress.resources', ['data' => $this->safe(fn () => Cache::remember('admin:progress:resources', 30, fn () => $this->dash->resources()))]);
     }
 
+    /** Все ящики рассылки: состояние, статистика 7/30 дней, резерв личных ящиков (05.12.2026). */
+    public function mailboxes(\Illuminate\Http\Request $request): View
+    {
+        $filters = $request->only(['pool', 'state', 'domain', 'provider', 'q', 'sort']);
+
+        return view('admin.progress.mailboxes', ['filters' => $filters,
+            'data' => $this->safe(fn () => app(\App\Services\Admin\MailboxDashboard::class)->list($filters))]);
+    }
+
+    public function mailbox(int $id): View
+    {
+        $data = $this->safe(fn () => app(\App\Services\Admin\MailboxDashboard::class)->show($id));
+        abort_if(($data['ok'] ?? false) && $data['value'] === null, 404);
+
+        return view('admin.progress.mailbox', ['data' => $data]);
+    }
+
     public function alias(): View
     {
         return view('admin.progress.alias', ['data' => $this->safe(fn () => Cache::remember('admin:progress:alias', 60, fn () => $this->dash->aliasExp()))]);
