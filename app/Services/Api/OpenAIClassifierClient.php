@@ -70,11 +70,25 @@ class OpenAIClassifierClient
      * @param array{frequency_penalty?: float, max_tokens_exact?: int, backup_retry?: bool} $options
      *        frequency_penalty — штраф за повторы (Qwen на шлюзе зацикливается: «без рамки» ×500, 26.11.2026);
      *        max_tokens_exact — потолок ответа без поправки min_max_tokens; backup_retry=false — битый ответ
-     *        основного не перезапрашивать платным резервом.
+     *        основного не перезапрашивать платным резервом; defer=true — несрочная задача (мониторинг): нет места на
+     *        своём шлюзе — AiDeferredException вместо платного резерва (DeferredAi).
      * @return array<string,mixed> распарсенный JSON из message.content
      * @throws \RuntimeException
      */
     public function jsonCompletion(string $model, string $systemPrompt, string $userPrompt, int $maxTokens = 1024, float $temperature = 0.0, array $options = []): array
+    {
+        $this->defer = !empty($options['defer']) && DeferredAi::enabled();
+        try {
+            return $this->doJsonCompletion($model, $systemPrompt, $userPrompt, $maxTokens, $temperature, $options);
+        } finally {
+            $this->defer = false;
+        }
+    }
+
+    /** Текущий вызов — несрочный (ждёт свой шлюз). */
+    private bool $defer = false;
+
+    private function doJsonCompletion(string $model, string $systemPrompt, string $userPrompt, int $maxTokens, float $temperature, array $options): array
     {
         if (!$this->isConfigured()) {
             throw new \RuntimeException('OpenAIClassifierClient is not configured.');
@@ -125,8 +139,9 @@ class OpenAIClassifierClient
             if (is_array($decoded)) {
                 return $decoded;
             }
-            // Пустой/битый ответ основного — один перезапрос через резерв.
-            if ($attempt === 0 && ($options['backup_retry'] ?? true) && ($retry = $this->retryViaBackup($headers, $payload)) !== null) {
+            // Пустой/битый ответ основного — один перезапрос через резерв (несрочной задаче — только при открытом резерве).
+            if ($attempt === 0 && ($options['backup_retry'] ?? true) && (!$this->defer || DeferredAi::fallbackAllowed())
+                && ($retry = $this->retryViaBackup($headers, $payload)) !== null) {
                 $response = $retry;
                 continue;
             }
@@ -209,6 +224,9 @@ class OpenAIClassifierClient
     {
         $this->lastProvider = 'primary';
         $backup = self::backupConfig();
+        if ($this->defer && !$forceBackup && $backup !== null && !DeferredAi::fallbackAllowed()) {
+            return $this->postPrimaryOnly($headers, $payload);
+        }
         // Основной уже признан недоступным (кончился бюджет / 5xx / нет связи / 3090 выключена) или занят (все места
         // заняты, primary_concurrency) или ответил пусто/битым — сразу в резерв, без пауз повтора.
         $slot = null;
@@ -283,6 +301,69 @@ class OpenAIClassifierClient
         }
 
         return $response;
+    }
+
+    /**
+     * Несрочная задача (DeferredAi): только свой шлюз, один заход. Недоступен, мест нет или отказал — AiDeferredException
+     * (отказ «жёсткий» — как обычно, метка недоступности на 5 мин). Успех отмечает localOk() в rememberUsage().
+     */
+    private function postPrimaryOnly(array $headers, array $payload): \Illuminate\Http\Client\Response
+    {
+        if (self::primaryUnavailable()) {
+            DeferredAi::deferred();
+            throw new AiDeferredException('AI deferred: primary down');
+        }
+        $slot = $this->acquirePrimarySlot();
+        if ($slot === false) {
+            DeferredAi::deferred();
+            throw new AiDeferredException('AI deferred: primary busy');
+        }
+        $response = null;
+        try {
+            $response = Http::withHeaders($headers)
+                ->connectTimeout(15)
+                ->timeout($this->timeout)
+                ->post($this->baseUrl . '/chat/completions', $payload);
+        } catch (\Illuminate\Http\Client\ConnectionException) {
+            $response = null;
+        } finally {
+            if ($slot) {
+                $slot->release();
+            }
+        }
+        if ($response !== null && $response->successful()) {
+            return $response;
+        }
+        $hard = $response === null || $response->status() >= 500 || in_array($response->status(), [401, 402, 403, 404], true);
+        if ($hard && \Illuminate\Support\Facades\Cache::add(self::PRIMARY_DOWN_KEY, 1, 300)) {
+            Log::warning('OpenAIClassifier: основной ИИ недоступен — 5 мин через резерв', ['status' => $response?->status(), 'deferred' => true]);
+        }
+        DeferredAi::deferred();
+        throw new AiDeferredException('AI deferred: primary HTTP ' . ($response?->status() ?? 'connect'));
+    }
+
+    public static function primaryUnavailable(): bool
+    {
+        return (bool) \Illuminate\Support\Facades\Cache::get(self::PRIMARY_DOWN_KEY);
+    }
+
+    /** Есть ли сейчас свободное место у основного (проба без ожидания; без ограничения мест — всегда да). */
+    public static function primaryHasFreeSlot(): bool
+    {
+        $n = self::primaryConcurrency();
+        if ($n <= 0) {
+            return true;
+        }
+        for ($i = 0; $i < $n; $i++) {
+            $lock = \Illuminate\Support\Facades\Cache::lock("ai:primary:slot:{$i}", 5);
+            if ($lock->get()) {
+                $lock->release();
+
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private const PRIMARY_DOWN_KEY = 'ai:primary:down';
@@ -516,6 +597,9 @@ class OpenAIClassifierClient
             'cached_tokens' => (int) ($usage['prompt_tokens_details']['cached_tokens'] ?? 0),
             'cost_rub' => $this->costRub(is_array($usage) ? $usage : []),
         ];
+        if ($this->defer) {
+            $this->lastProvider === 'primary' ? DeferredAi::localOk() : DeferredAi::addBackupRub((float) $this->lastUsage['cost_rub']);
+        }
         $this->recordUsage(is_array($usage) ? $usage : []);
     }
 

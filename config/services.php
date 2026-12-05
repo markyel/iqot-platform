@@ -734,6 +734,13 @@ return [
         // Ночью (часы по МСК «23-7») — больше мест: прод LazyLift на шлюзе почти не работает. 0 — как днём.
         'primary_concurrency_night' => (int) env('OPENAI_CLASSIFIER_PRIMARY_CONCURRENCY_NIGHT', 0),
         'primary_night_hours' => (string) env('OPENAI_CLASSIFIER_PRIMARY_NIGHT_HOURS', '23-7'),
+        // Несрочные задачи (мониторинг) ждут место на своём шлюзе вместо платного резерва (05.12.2026, DeferredAi):
+        // в резерв — только после stale_hours без единого ответа шлюза, не больше backup_rub_per_day ₽ за МСК-сутки.
+        'defer' => [
+            'enabled' => (bool) env('AI_DEFER_MONITORING', true),
+            'stale_hours' => (float) env('AI_DEFER_STALE_HOURS', 6),
+            'backup_rub_per_day' => (float) env('AI_DEFER_BACKUP_RUB_PER_DAY', 100),
+        ],
     ],
 
     /*

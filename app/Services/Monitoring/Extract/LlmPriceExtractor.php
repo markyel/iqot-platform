@@ -54,7 +54,11 @@ class LlmPriceExtractor
                 $this->systemPrompt(),
                 $this->userPrompt($product, $url, $textWindow),
                 (int) config('monitoring.llm.max_tokens', 400),
+                0.0,
+                ['defer' => true],
             );
+        } catch (\App\Services\Api\AiDeferredException $e) {
+            throw $e; // нет места на своём шлюзе — проверку отложит ListingChecker
         } catch (\Throwable $e) {
             Log::warning('LlmPriceExtractor: LLM failed', ['url' => $url, 'error' => $e->getMessage()]);
 

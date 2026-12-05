@@ -50,6 +50,8 @@ class KeyAttributeExtractor
         }
         try {
             $attrs = $this->extract($product);
+        } catch (\App\Services\Api\AiDeferredException $e) {
+            throw $e; // не сбой: признаки спросим, когда освободится свой шлюз
         } catch (\Throwable $e) {
             Cache::put($failKey, 1, 3600);
             $fails = (int) Cache::get('mon:keyattrs:fails:' . $product->id, 0) + 1;
@@ -77,7 +79,7 @@ class KeyAttributeExtractor
             $this->userPrompt($product),
             700,
             0.0,
-            ['frequency_penalty' => 0.5, 'max_tokens_exact' => 700, 'backup_retry' => false],
+            ['frequency_penalty' => 0.5, 'max_tokens_exact' => 700, 'backup_retry' => false, 'defer' => true],
         );
 
         return KeyAttributes::normalize($json['attrs'] ?? []);

@@ -103,6 +103,11 @@ class ListingChecker
 
         // Перепроверка выброса (OutlierRecheck): страницу грузим заново и без поблажек — ИИ обязателен.
         $strict = $listing->recheck_reason !== null;
+        // Первой проверке и перепроверке ИИ нужен наверняка: свой шлюз занят, а резерв для мониторинга закрыт
+        // (DeferredAi, 05.12.2026) — откладываем до загрузки, чтобы не тянуть страницу зря.
+        if ($this->llm && ($strict || $listing->checked_at === null) && \App\Services\Api\DeferredAi::shouldWait()) {
+            return $this->deferForAi($listing, 'gateway busy');
+        }
         $useConditional = !$strict && $listing->price !== null && $listing->status === MpListing::STATUS_ACTIVE;
         $res = $this->fetcher->fetch($listing->url, [
             'etag' => $useConditional ? $listing->etag : null,
@@ -233,8 +238,12 @@ class ListingChecker
 
         // Ключевые признаки товара (сторона, типоразмер, модель…) — один ИИ-вызов на товар, до первой проверки.
         if ($this->keyAttrs && $product->key_attrs_at === null && $this->governor->hasLlmBudget()) {
-            if (($kaCost = $this->keyAttrs->ensure($product)) > 0) {
-                $this->governor->record('llm_call', 1, $kaCost);
+            try {
+                if (($kaCost = $this->keyAttrs->ensure($product)) > 0) {
+                    $this->governor->record('llm_call', 1, $kaCost);
+                }
+            } catch (\App\Services\Api\AiDeferredException $e) {
+                return $this->deferForAi($listing, $e->getMessage());
             }
         }
 
@@ -265,7 +274,11 @@ class ListingChecker
                     return $this->result('quota', null, null, 'llm per-minute limit');
                 }
             }
-            $llm = $this->llm->extract($product, $listing->url, $window);
+            try {
+                $llm = $this->llm->extract($product, $listing->url, $window);
+            } catch (\App\Services\Api\AiDeferredException $e) {
+                return $this->deferForAi($listing, $e->getMessage());
+            }
             $cost = (float) $llm['cost_usd'];
             $this->governor->record('llm_call', 1, $cost);
             // На перепроверке выброса без ответа ИИ решать нельзя — сбой ИИ и при разметке; перегрузка ИИ-прокси
@@ -633,6 +646,17 @@ class ListingChecker
     private function looksLikeCaptcha(string $body): bool
     {
         return strlen($body) < 30000 && preg_match(self::CAPTCHA_RE, mb_strtolower(mb_substr($body, 0, 20000))) === 1;
+    }
+
+    /**
+     * Нет места на своём ИИ-шлюзе (DeferredAi): проверка — через 20–40 мин, без наблюдения и без счётчика неудач.
+     * Днём шлюз занят — такие проверки сами уходят на ночь, когда места свободны.
+     */
+    private function deferForAi(MpListing $listing, string $why): array
+    {
+        $listing->forceFill(['next_check_at' => now()->addMinutes(random_int(20, 40))])->save();
+
+        return $this->result('quota', null, null, 'ai deferred: ' . $why);
     }
 
     private function result(string $status, ?string $method, ?float $price, ?string $note): array
