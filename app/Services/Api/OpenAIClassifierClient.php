@@ -313,7 +313,9 @@ class OpenAIClassifierClient
             DeferredAi::deferred();
             throw new AiDeferredException('AI deferred: primary down');
         }
-        $slot = $this->acquirePrimarySlot();
+        // Ждём место дольше срочных (5 с): воркеров мониторинга больше, чем мест, — на коротком ожидании они
+        // откладывали проверки при почти свободной 3090 (06.12.2026: 683 отсрочки при загрузке ~0,3 места из 2).
+        $slot = $this->acquirePrimarySlot((int) config('services.openai_classifier.defer.slot_wait_seconds', 20));
         if ($slot === false) {
             DeferredAi::deferred();
             throw new AiDeferredException('AI deferred: primary busy');
@@ -370,17 +372,17 @@ class OpenAIClassifierClient
 
     /**
      * Место у основного (свой шлюз — одна 3090 на все проекты, 25.11.2026): не больше primary_concurrency запросов
-     * разом; ждём освобождения до 5 с, иначе — резерв. null — без ограничения, false — мест нет.
+     * разом; ждём освобождения до $waitSeconds (срочным — 5 с), иначе — резерв. null — без ограничения, false — мест нет.
      *
      * @return \Illuminate\Contracts\Cache\Lock|false|null
      */
-    private function acquirePrimarySlot(): mixed
+    private function acquirePrimarySlot(int $waitSeconds = 5): mixed
     {
         $n = self::primaryConcurrency();
         if ($n <= 0) {
             return null;
         }
-        for ($try = 0; $try < 10; $try++) {
+        for ($try = 0; $try < max(1, $waitSeconds * 2); $try++) {
             for ($i = 0; $i < $n; $i++) {
                 $lock = \Illuminate\Support\Facades\Cache::lock("ai:primary:slot:{$i}", $this->timeout + 30);
                 if ($lock->get()) {

@@ -27,7 +27,7 @@ class AiDeferredTest extends TestCase
             'services.openai_classifier.default_model' => 'local/qwen3.8-27b',
             'services.openai_classifier.primary_concurrency' => 1,
             'services.openai_classifier.primary_concurrency_night' => 0,
-            'services.openai_classifier.defer' => ['enabled' => true, 'stale_hours' => 6, 'backup_rub_per_day' => 100],
+            'services.openai_classifier.defer' => ['enabled' => true, 'stale_hours' => 6, 'backup_rub_per_day' => 100, 'slot_wait_seconds' => 1],
             'services.openai_classifier.backup' => ['enabled' => true, 'base_url' => self::RA, 'api_key' => 'rk',
                 'models' => '', 'reasoning_effort' => 'low', 'default_model' => 'qwen/qwen3.8-27b'],
         ]);
@@ -58,7 +58,7 @@ class AiDeferredTest extends TestCase
         $held = Cache::lock('ai:primary:slot:0', 300);
         $this->assertTrue($held->get());
         Http::fake([self::GW . '/*' => Http::response(self::ok('{"a":1}')), self::RA . '/*' => Http::response(self::ok('{"a":2}'))]);
-        $this->assertTrue(DeferredAi::shouldWait());
+        $this->assertFalse(DeferredAi::shouldWait(), 'занято в эту секунду — не повод откладывать до загрузки');
 
         try {
             $this->client()->jsonCompletion('gpt-4o', 's', 'u', 400, 0.0, ['defer' => true]);
@@ -83,6 +83,7 @@ class AiDeferredTest extends TestCase
             $this->client()->jsonCompletion('gpt-4o', 's', 'u', 400, 0.0, ['defer' => true]);
         } finally {
             $this->assertTrue(OpenAIClassifierClient::primaryUnavailable());
+            $this->assertTrue(DeferredAi::shouldWait());
             Http::assertNotSent(fn (Request $r) => str_starts_with($r->url(), self::RA));
         }
     }

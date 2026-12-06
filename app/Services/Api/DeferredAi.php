@@ -71,14 +71,17 @@ class DeferredAi
         return (int) Cache::get('ai:defer:count:' . self::day(), 0);
     }
 
-    /** Стоит ли сейчас вообще начинать несрочную работу с ИИ: шлюз недоступен или все места заняты, а резерв закрыт. */
+    /**
+     * Стоит ли сейчас вообще начинать несрочную работу с ИИ: шлюз недоступен, а резерв закрыт. «Все места заняты в эту
+     * секунду» — не повод (06.12.2026): места освобождаются за секунды, вызов подождёт slot_wait_seconds.
+     */
     public static function shouldWait(): bool
     {
         if (!self::enabled() || OpenAIClassifierClient::backupConfig() === null || self::fallbackAllowed()) {
             return false;
         }
 
-        return OpenAIClassifierClient::primaryUnavailable() || !OpenAIClassifierClient::primaryHasFreeSlot();
+        return OpenAIClassifierClient::primaryUnavailable();
     }
 
     private static function day(): string

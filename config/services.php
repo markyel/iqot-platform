@@ -740,6 +740,8 @@ return [
             'enabled' => (bool) env('AI_DEFER_MONITORING', true),
             'stale_hours' => (float) env('AI_DEFER_STALE_HOURS', 6),
             'backup_rub_per_day' => (float) env('AI_DEFER_BACKUP_RUB_PER_DAY', 100),
+            // Сколько несрочный вызов ждёт место на шлюзе, прежде чем отложиться (срочные ждут 5 с).
+            'slot_wait_seconds' => (int) env('AI_DEFER_SLOT_WAIT_SECONDS', 20),
         ],
     ],
 

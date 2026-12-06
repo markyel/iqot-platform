@@ -103,10 +103,10 @@ class ListingChecker
 
         // Перепроверка выброса (OutlierRecheck): страницу грузим заново и без поблажек — ИИ обязателен.
         $strict = $listing->recheck_reason !== null;
-        // Первой проверке и перепроверке ИИ нужен наверняка: свой шлюз занят, а резерв для мониторинга закрыт
+        // Первой проверке и перепроверке ИИ нужен наверняка: свой шлюз недоступен, а резерв для мониторинга закрыт
         // (DeferredAi, 05.12.2026) — откладываем до загрузки, чтобы не тянуть страницу зря.
         if ($this->llm && ($strict || $listing->checked_at === null) && \App\Services\Api\DeferredAi::shouldWait()) {
-            return $this->deferForAi($listing, 'gateway busy');
+            return $this->deferForAi($listing, 'gateway down');
         }
         $useConditional = !$strict && $listing->price !== null && $listing->status === MpListing::STATUS_ACTIVE;
         $res = $this->fetcher->fetch($listing->url, [
