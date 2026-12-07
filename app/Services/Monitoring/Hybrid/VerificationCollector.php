@@ -122,9 +122,11 @@ class VerificationCollector
             ->where('r.source', '!=', 'monitoring')->where('ri.created_at', '>=', now()->subDays($days))
             ->whereNotNull('ri.article')->where('ri.article', '!=', '')
             ->get(['ri.id', 'ri.article', 'ri.brand']);
-        $known = DB::table('mp_request_item_links')->whereIn('request_item_id', $items->pluck('id'))->pluck('request_item_id')->flip();
+        // Связанные — навсегда; «не найдено / неоднозначно» перепроверяем раз в сутки (товар мог появиться в мониторинге).
+        $known = DB::table('mp_request_item_links')->whereIn('request_item_id', $items->pluck('id'))
+            ->where(fn ($q) => $q->where('status', 'linked')->orWhere('linked_at', '>', now()->subDay()))
+            ->pluck('request_item_id')->flip();
         $stats = ['linked' => 0, 'ambiguous' => 0, 'none' => 0];
-        $rows = [];
         foreach ($items as $it) {
             if (isset($known[$it->id])) {
                 continue;
@@ -133,20 +135,43 @@ class VerificationCollector
             $cands = $norm === '' ? collect() : DB::table('mp_identifiers')->where('value_norm', $norm)->whereIn('kind', ['oem', 'mpn'])
                 ->get(['product_id', 'brand_norm'])->unique('product_id');
             if ($cands->count() > 1 && $it->brand) {
-                $bn = BrandNormalizer::normalize($it->brand);
-                $byBrand = $cands->filter(fn ($c) => $c->brand_norm === $bn);
+                $byBrand = $cands->filter(fn ($c) => self::sameBrand((string) $it->brand, (string) $c->brand_norm));
                 $cands = $byBrand->isNotEmpty() ? $byBrand : $cands;
             }
-            $status = $cands->count() === 1 ? 'linked' : ($cands->count() > 1 ? 'ambiguous' : 'none');
+            // Несколько товаров с тем же артикулом и бренд не помог — берём любой (решение владельца 26.11.2026 для
+            // неоднозначных позиций): товар с бо́льшим числом рабочих страниц.
+            if ($cands->count() > 1) {
+                $pages = DB::table('mp_listings')->whereIn('product_id', $cands->pluck('product_id'))->where('bench', false)
+                    ->whereNotIn('status', ['mismatch', 'gone'])->selectRaw('product_id, COUNT(*) n')->groupBy('product_id')->pluck('n', 'product_id');
+                $cands = $cands->sortByDesc(fn ($c) => (int) ($pages[$c->product_id] ?? 0))->take(1);
+            }
+            $status = $cands->count() === 1 ? 'linked' : 'none';
             $stats[$status]++;
-            $rows[] = ['request_item_id' => $it->id, 'product_id' => $status === 'linked' ? $cands->first()->product_id : null,
-                'status' => $status, 'linked_at' => now()];
-        }
-        foreach (array_chunk($rows, 500) as $chunk) {
-            DB::table('mp_request_item_links')->insertOrIgnore($chunk);
+            DB::table('mp_request_item_links')->updateOrInsert(['request_item_id' => $it->id],
+                ['product_id' => $status === 'linked' ? $cands->first()->product_id : null, 'status' => $status, 'linked_at' => now()]);
         }
 
         return $stats;
+    }
+
+    /** Бренд заявки ≈ бренд товара: с транслитерацией кириллицы («Отис» = OTIS, «Шиндлер» ≈ SCHINDLER). */
+    public static function sameBrand(string $requestBrand, string $productBrandNorm): bool
+    {
+        $a = BrandNormalizer::normalize($requestBrand);
+        $b = mb_strtoupper(trim($productBrandNorm));
+        if ($a === '' || $b === '') {
+            return false;
+        }
+        if ($a === $b) {
+            return true;
+        }
+        $lat = fn (string $s) => strtoupper((string) preg_replace('/[^A-Za-z0-9]/', '', (string) \Illuminate\Support\Str::ascii($s, 'ru')));
+        [$la, $lb] = [$lat($a), $lat($b)];
+        if ($la === '' || $lb === '') {
+            return false;
+        }
+
+        return $la === $lb || (min(strlen($la), strlen($lb)) >= 4 && levenshtein($la, $lb) <= 2);
     }
 
     /** «Бесплатные» сверки из КП обычных заявок. @return int сверок */
