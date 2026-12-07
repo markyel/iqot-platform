@@ -233,6 +233,23 @@ Schedule::command('emails:plan-day')
     ->weekdays()
     ->runInBackground()
     ->withoutOverlapping();
+// Шаг 0 по заявке клиента (07.12.2026): позицию нашли в мониторинге — пишем поставщикам с её сайтов (до утреннего плана
+// и далее каждые 30 мин по новым заявкам). Флаг EMAILS_SITE_RFQ_ENABLED.
+Schedule::command('emails:site-rfq')
+    ->everyThirtyMinutes()
+    ->weekdays()
+    ->between('7:00', '19:30')
+    ->timezone('Europe/Moscow')
+    ->runInBackground()
+    ->withoutOverlapping();
+// «Дожим» позиций с исчерпанным пулом (07.12.2026): Яндекс → проверка новых сайтов за ночь → утренний план досылает.
+// Флаг EMAILS_POOL_BOOST_ENABLED.
+Schedule::command('emails:pool-boost')
+    ->dailyAt('16:00')
+    ->timezone('Europe/Moscow')
+    ->weekdays()
+    ->runInBackground()
+    ->withoutOverlapping();
 // Дневной прогон для заявок, пришедших после утреннего плана (ни одного письма ещё нет) — 04.12.2026.
 Schedule::command('emails:plan-day --fresh-only')
     ->dailyAt('13:00')

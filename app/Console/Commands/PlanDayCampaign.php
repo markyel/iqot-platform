@@ -79,6 +79,10 @@ class PlanDayCampaign extends Command
         $reqQuery = DB::connection(self::CONN)->table('requests');
         $freshSince = now()->subDays($freshDays);
         $only = (int) $this->option('request');
+        // Позиции «в дожиме» (emails:pool-boost, 07.12.2026) план берёт и вне окна свежести — досылает новым поставщикам.
+        $boostItems = \App\Services\Generate\PoolBoost::plannableItemIds();
+        $boostReqIds = $boostItems === [] ? [] : DB::connection(self::CONN)->table('request_items')->whereIn('id', $boostItems)
+            ->distinct()->pluck('request_id')->map(fn ($v) => (int) $v)->all();
         if ($only) {
             $reqQuery->where('id', $only);
         } else {
@@ -87,13 +91,22 @@ class PlanDayCampaign extends Command
             $reqQuery->whereIn('status', ['draft', 'new', 'active', 'queued_for_sending', 'emails_sent', 'responses_received']);
             // Техническая заявка мониторинга (Ф3) — адресные проверочные письма, не пул.
             $reqQuery->where('source', '!=', 'monitoring');
-            PositionCoverage::whereHasFreshItems($reqQuery, $freshSince);
+            $reqQuery->where(function ($w) use ($freshSince, $boostReqIds) {
+                PositionCoverage::whereHasFreshItems($w, $freshSince);
+                if ($boostReqIds !== []) {
+                    $w->orWhereIn('id', $boostReqIds);
+                }
+            });
             // Дневной прогон (04.12.2026, решение владельца): заявка, пришедшая после утреннего плана, получает первые
             // письма в тот же день, а не на следующее рабочее утро; уже начатые заявки — только утренним планом.
+            // Письма шага 0 (emails:site-rfq — поставщикам с сайтов из мониторинга) «первыми» не считаются.
             if ($this->option('fresh-only')) {
+                $siteRfqQueue = DB::table('site_rfq_sends')->where('created_at', '>=', now()->subDays(30))
+                    ->whereNotNull('email_queue_id')->pluck('email_queue_id')->map(fn ($v) => (int) $v)->all();
                 $reqQuery->whereNotExists(fn ($q) => $q->from('request_items as fi')
                     ->join('request_item_responses as fx', 'fx.request_item_id', '=', 'fi.id')
-                    ->whereColumn('fi.request_id', 'requests.id')->whereNotNull('fx.email_queue_id'));
+                    ->whereColumn('fi.request_id', 'requests.id')->whereNotNull('fx.email_queue_id')
+                    ->when($siteRfqQueue !== [], fn ($x) => $x->whereNotIn('fx.email_queue_id', $siteRfqQueue)));
             }
         }
         $requests = $reqQuery->get(['id', 'offer_target', 'max_reach', 'is_customer_request', 'created_at', 'send_mode', 'sender_id']);
@@ -113,7 +126,7 @@ class PlanDayCampaign extends Command
             $maxReach = (bool) $r->max_reach;
             $active = $coverage->activeItemIds((int) $r->id, $target, $maxReach);
             if (!$only) {
-                $active = $coverage->freshItemIds($active, $freshSince);
+                $active = array_values(array_unique(array_merge($coverage->freshItemIds($active, $freshSince), array_intersect($active, $boostItems))));
             }
             if ($active === []) {
                 continue;

@@ -314,6 +314,28 @@ return [
     // Личные ящики клиентов и резерв новых ящиков под них (решение владельца 05.12.2026): ящик выдаётся пользователю
     // при первой заявке из reserve_target свободных (reports.reserved_emails), заменяется при отключении, резерв
     // пополняется через API поставщиков ящиков на живых доменах.
+    // Шаг 0 по заявке клиента (07.12.2026, решение владельца): позицию нашли в мониторинге — сначала пишем поставщикам,
+    // на чьих сайтах она есть (emails:site-rfq); link_share писем — со ссылкой на его страницу («то ли это?»).
+    'site_rfq' => [
+        'enabled' => (bool) env('EMAILS_SITE_RFQ_ENABLED', true),
+        'link_share' => (float) env('EMAILS_SITE_RFQ_LINK_SHARE', 0.5),
+        'max_per_item' => (int) env('EMAILS_SITE_RFQ_MAX_PER_ITEM', 40),
+        'max_letters_per_run' => (int) env('EMAILS_SITE_RFQ_MAX_PER_RUN', 150),
+        'request_max_age_days' => (int) env('EMAILS_SITE_RFQ_MAX_AGE_DAYS', 30),
+    ],
+
+    // «Дожим» позиций заявок клиента (07.12.2026, решение владельца): пул исчерпан, цен меньше цели, писем по позиции
+    // не было wait_days — ищем новых поставщиков глубже (Яндекс, раунды с разными запросами) и досылаем им.
+    'pool_boost' => [
+        'enabled' => (bool) env('EMAILS_POOL_BOOST_ENABLED', true),
+        'wait_days' => (int) env('EMAILS_POOL_BOOST_WAIT_DAYS', 3),
+        'max_rounds' => (int) env('EMAILS_POOL_BOOST_MAX_ROUNDS', 2),
+        'max_new_per_item' => (int) env('EMAILS_POOL_BOOST_MAX_NEW', 30),
+        'max_items_per_run' => (int) env('EMAILS_POOL_BOOST_MAX_ITEMS', 20),
+        'request_max_age_days' => (int) env('EMAILS_POOL_BOOST_MAX_AGE_DAYS', 30),
+        'plan_days' => (int) env('EMAILS_POOL_BOOST_PLAN_DAYS', 10),
+    ],
+
     'personal_senders' => [
         'daily_limit' => (int) env('EMAILS_PERSONAL_DAILY_LIMIT', 150),
         // Не больше N писем личного ящика за скользящий час (07.12.2026): план заявки расходится за день, а не за час.

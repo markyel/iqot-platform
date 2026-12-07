@@ -280,26 +280,39 @@ class SupplierTargetingService
         $found = [];
 
         foreach ($items as $item) {
-            $query = $this->primaryQuery($item);
-            if ($query === '' || !$this->reserveDailyBudget()) {
+            $found = array_merge($found, $this->searchWith($item, $this->primaryQuery($item), $searched));
+        }
+
+        return $found;
+    }
+
+    /**
+     * Один Яндекс-запрос по позиции (свой текст запроса — «дожим» позиций, PoolBoost) → найденные допустимые домены.
+     *
+     * @param array<string,mixed> $item
+     * @return array<int,array{host:string,url:string,item_id:int,item_name:string,product_type_id:?int,domain_id:?int}>
+     */
+    public function searchWith(array $item, string $query, ?int &$searched = 0): array
+    {
+        $found = [];
+        if (trim($query) === '' || !$this->reserveDailyBudget()) {
+            return $found;
+        }
+        $searched = (int) $searched + 1;
+        foreach ($this->search->multiSearch([$query]) as $r) {
+            $host = $this->normHost($r['domain'] ?: (string) parse_url($r['url'], PHP_URL_HOST));
+            if ($host === '' || !$this->allowedHost($host)) {
                 continue;
             }
-            $searched++;
-            foreach ($this->search->multiSearch([$query]) as $r) {
-                $host = $this->normHost($r['domain'] ?: (string) parse_url($r['url'], PHP_URL_HOST));
-                if ($host === '' || !$this->allowedHost($host)) {
-                    continue;
-                }
-                $found[] = [
-                    'host' => $host,
-                    'url' => $r['url'],
-                    'item_id' => (int) ($item['id'] ?? 0),
-                    'item_name' => (string) ($item['name'] ?? ''),
-                    'kind' => 'primary',
-                    'product_type_id' => isset($item['product_type_id']) ? (int) $item['product_type_id'] : null,
-                    'domain_id' => isset($item['domain_id']) ? (int) $item['domain_id'] : null,
-                ];
-            }
+            $found[] = [
+                'host' => $host,
+                'url' => $r['url'],
+                'item_id' => (int) ($item['id'] ?? 0),
+                'item_name' => (string) ($item['name'] ?? ''),
+                'kind' => 'primary',
+                'product_type_id' => isset($item['product_type_id']) ? (int) $item['product_type_id'] : null,
+                'domain_id' => isset($item['domain_id']) ? (int) $item['domain_id'] : null,
+            ];
         }
 
         return $found;
@@ -364,7 +377,7 @@ class SupplierTargetingService
      *  Ловит поставщиков, которые ХОРОШО ранжируются по точному товару → волна 1
      *  (tier1, горячие) + новые домены → discovery. Волну 2 «добор пула» даёт
      *  matchPoolBySite (site:-OR по доменам пула), а не облегчённые глобальные запросы. */
-    private function primaryQuery(array $item): string
+    public function primaryQuery(array $item): string
     {
         $parts = array_values(array_filter([
             trim((string) ($item['brand'] ?? '')),
@@ -377,7 +390,7 @@ class SupplierTargetingService
 
     /** host => supplier_id по домену website И email пула (у многих website пуст,
      *  домен — в email). Поддомены website схлопываем к базовому. */
-    private function poolHostMap(array $supplierIds): array
+    public function poolHostMap(array $supplierIds): array
     {
         $ids = array_values(array_filter(array_map('intval', $supplierIds), static fn ($v) => $v > 0));
         if ($ids === []) {
@@ -416,7 +429,7 @@ class SupplierTargetingService
     }
 
     /** Базовый домен (последние 2 метки): ropes.revator.ru → revator.ru. */
-    private function baseDomain(string $host): string
+    public function baseDomain(string $host): string
     {
         $parts = explode('.', $host);
         return count($parts) >= 2 ? implode('.', array_slice($parts, -2)) : $host;
