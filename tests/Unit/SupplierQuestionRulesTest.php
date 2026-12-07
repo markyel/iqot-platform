@@ -1,0 +1,62 @@
+<?php
+
+namespace Tests\Unit;
+
+use App\Jobs\ProcessSupplierQuestionJob as J;
+use PHPUnit\Framework\TestCase;
+
+/** Детерминированные ответы на вопросы поставщиков (07.12.2026): мониторинг, «решение по счёту», реквизиты. */
+class SupplierQuestionRulesTest extends TestCase
+{
+    private static function q(string $text): object
+    {
+        return (object) ['question_text' => $text];
+    }
+
+    public function test_city_of_address(): void
+    {
+        $this->assertSame('Санкт-Петербург', J::cityOf('197341, 197341, Г.САНКТ-ПЕТЕРБУРГ, Ш. ФЕРМСКОЕ, Д.36, К.5'));
+        $this->assertSame('Санкт-Петербург', J::cityOf('Санкт-Петербург, улица Орджоникидзе, 5'));
+        $this->assertSame('Волгоград', J::cityOf('400075, ВОЛГОГРАДСКАЯ ОБЛАСТЬ, Г. ВОЛГОГРАД, УЛ. 51-Й ГВАРДЕЙСКОЙ, Д. 24'));
+        $this->assertSame('Краснодар', J::cityOf('350061, КРАСНОДАРСКИЙ КРАЙ, ГОРОД КРАСНОДАР, УЛ ИМ. ИГНАТОВА, Д. 14'));
+        $this->assertSame('Москва', J::cityOf('123001, Г.МОСКВА, УЛ. САДОВАЯ-КУДРИНСКАЯ, Д.25'));
+        $this->assertSame('Екатеринбург', J::cityOf('Свердловская область, Екатеринбург, Посадская улица, 28А'));
+        $this->assertNull(J::cityOf(''));
+    }
+
+    public function test_monitoring_answers(): void
+    {
+        $s = (object) ['organization_legal_address' => '420012, г. Казань, ул. Пушкина, д. 1'];
+        $this->assertStringContainsString('за метр', (string) J::monitoringAnswer(self::q('Какая длина ремня?'), $s));
+        $this->assertStringContainsString('за метр', (string) J::monitoringAnswer(self::q('а сколько метров нужно ?'), $s));
+        $this->assertStringContainsString('за метр', (string) J::monitoringAnswer(self::q('1 бухта ?'), $s));
+        $this->assertStringContainsString('за метр', (string) J::monitoringAnswer(self::q('Не указан метраж троса'), $s));
+        $this->assertStringContainsString('и на аналог', (string) J::monitoringAnswer(self::q('Есть разные варианты, оригинал и не оригинал? Вам какой необходим?'), $s));
+        $this->assertStringContainsString('Город: Казань', (string) J::monitoringAnswer(self::q('Уточните пожалуйста, в каком городе планируете закупать продукцию?'), $s));
+        $this->assertNull(J::monitoringAnswer(self::q('Просим уточнить более полное наименование выключателя.'), $s));
+        $this->assertNull(J::monitoringAnswer(self::q('В каком городе?'), (object) ['organization_legal_address' => '']));
+    }
+
+    public function test_follow_up_answers(): void
+    {
+        foreach ([
+            'Подскажите, принималось ли решение по выставленному счету?',
+            'Подскажите, какое решение приняли по ранее направленному коммерческому предложению (Счет: ЭП218904, Заявка: 235751)?',
+            'Отправляла счёт в письме ранее, пришёл ли файл?',
+            'Подскажите, какое решение приняли по счету?',
+        ] as $t) {
+            $this->assertNotNull(J::followUpAnswer(self::q($t)), $t);
+        }
+        foreach (['Какая длина ремня?', 'Пришлите, пожалуйста, реквизиты', 'Через сколько после выставления счета готовы оплатить?'] as $t) {
+            $this->assertNull(J::followUpAnswer(self::q($t)), $t);
+        }
+    }
+
+    public function test_requisites_card_with_stamp(): void
+    {
+        $s = (object) ['organization_name' => 'ООО "РЭМ"', 'organization_inn' => '7814013379', 'email' => 'a@b.ru'];
+        $this->assertNotNull(J::requisitesAnswer(self::q('Просим отправить карточку с печатью вашей организации.'), $s));
+        $this->assertNotNull(J::requisitesAnswer(self::q('Направьте, пожалуйста, карту организации, либо укажите регион'), $s));
+        $this->assertNull(J::requisitesAnswer(self::q('Какая длина ремня?'), $s));
+    }
+}

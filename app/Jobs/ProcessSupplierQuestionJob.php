@@ -66,18 +66,31 @@ class ProcessSupplierQuestionJob implements ShouldQueue
             }
 
             $batchId = (int) ($question->batch_id ?: $question->conversation_batch_id);
+            $batch = $loader->loadBatch($batchId);
+            $sender = $batch !== null ? $loader->loadSender((int) $batch->sender_id) : null;
             // Повтор того же вопроса после нашего автоответа (CRM поставщика переспрашивает на каждое письмо —
             // ДелоЛифт 19.10.2026: 6 автоответов за 2,5 часа) — не отвечаем автоматически, вопрос автору заявки.
             if (self::isRepeatAfterAutoAnswer($question)) {
+                // Повторная просьба реквизитов (07.12.2026, решение владельца): реквизиты ещё раз, но не чаще раза в
+                // сутки тому же поставщику с того же ящика — иначе тихо закрываем. Автору такие уходили впустую,
+                // через 4 дня поставщик получал «запрошенной информации у нас нет».
+                if (($requisites = self::requisitesAnswer($question, $sender)) !== null) {
+                    if (self::recentlyRepliedTo($question, $batch, 24)) {
+                        self::closeSilently($question);
+                        Log::info('ProcessSupplierQuestionJob: повтор реквизитов за сутки — закрыт без ответа', ['question_id' => $this->questionId]);
+                    } else {
+                        $this->autoAnswer($loader, $batch, $sender, $question, self::forced($requisites, $question));
+                    }
+
+                    return;
+                }
                 $this->forwardToAuthor($loader, $batchId, $question, ['related_item_id' => $question->request_item_id ?? null], []);
                 Log::info('ProcessSupplierQuestionJob: повтор после автоответа — автору', ['question_id' => $this->questionId]);
 
                 return;
             }
-            $batch = $loader->loadBatch($batchId);
             $items = $loader->loadRequestItems($batchId);
             $authorAnswers = $loader->loadAuthorAnswers($batchId);
-            $sender = $batch !== null ? $loader->loadSender((int) $batch->sender_id) : null;
 
             $decision = (new QuestionAutoAnswerClassifier($this->makeClient($cfg), [
                 'model' => (string) ($cfg['model'] ?? 'gpt-4o-mini'),
@@ -88,7 +101,10 @@ class ProcessSupplierQuestionJob implements ShouldQueue
             // «не вижу таблицу/вышлите ещё раз» → повтор позиций. LLM на длинном
             // промпте эти случаи стабильно не ловит, поэтому решаем в коде.
             if (!$decision['can_auto_answer']) {
-                $forced = self::requisitesAnswer($question, $sender) ?? $this->forcedAnswer($question, $items, $decision);
+                $forced = self::requisitesAnswer($question, $sender)
+                    ?? (self::isMonitoringBatch($batchId) ? self::monitoringAnswer($question, $sender) : null)
+                    ?? self::followUpAnswer($question)
+                    ?? $this->forcedAnswer($question, $items, $decision);
                 if ($forced !== null) {
                     $decision['can_auto_answer'] = true;
                     $decision['answer_text'] = $forced;
@@ -268,7 +284,8 @@ class ProcessSupplierQuestionJob implements ShouldQueue
     public static function requisitesAnswer(object $question, ?object $sender): ?string
     {
         $text = mb_strtolower((string) ($question->question_text ?? ''));
-        if (!preg_match('/реквизит|карт(очк)?\w*\s+(предприят|компани|организац|контрагент|фирм)|\bинн\b/u', $text)) {
+        // «Карточку с печатью вашей организации» (07.12.2026) — между «карточку» и «организации» есть слова.
+        if (!preg_match('/реквизит|карт(очк)?\w*\s+(предприят|компани|организац|контрагент|фирм)|карточк\w*.{0,40}(предприят|компани|организац|печат)|\bинн\b/u', $text)) {
             return null;
         }
         if ($sender === null || (trim((string) ($sender->organization_name ?? '')) === '' && trim((string) ($sender->organization_inn ?? '')) === '')) {
@@ -295,6 +312,104 @@ class ProcessSupplierQuestionJob implements ShouldQueue
 
         return "Направляем реквизиты нашей организации:\n" . implode("\n", $lines)
             . "\n\nПришлите, пожалуйста, коммерческое предложение по позициям из запроса.";
+    }
+
+    /** Решение «ответить этим текстом» в форме решения классификатора. */
+    private static function forced(string $text, object $question): array
+    {
+        return ['can_auto_answer' => true, 'answer_text' => $text, 'related_item_id' => $question->request_item_id ?? null,
+            'used_history_index' => null, 'original_reply_id' => null, 'has_files_to_copy' => false];
+    }
+
+    /** Батч — техническая заявка мониторинга (requests.source='monitoring'): автора-человека у неё нет. */
+    public static function isMonitoringBatch(int $batchId): bool
+    {
+        $db = DB::connection('reports');
+        $first = json_decode((string) $db->table('email_batches')->where('id', $batchId)->value('request_items'), true)[0] ?? null;
+        if (!$first) {
+            return false;
+        }
+
+        return $db->table('request_items as ri')->join('requests as r', 'r.id', '=', 'ri.request_id')
+            ->where('ri.id', (int) $first)->value('r.source') === 'monitoring';
+    }
+
+    /**
+     * Типовые вопросы по запросам мониторинга (07.12.2026, решение владельца). Мониторингу нужна цена за единицу
+     * каталога, а не конкретная закупка: длина/метраж/бухта — цена за метр; город — город организации ящика; оригинал
+     * или аналог — цены на оба. Остальное — автору (в админке «Вопросы»), через 4 дня — auto-close.
+     */
+    public static function monitoringAnswer(object $question, ?object $sender): ?string
+    {
+        $text = mb_strtolower((string) ($question->question_text ?? ''));
+        if (preg_match('/оригинал|аналог|замен/u', $text)) {
+            return 'Интересуют оба варианта: укажите, пожалуйста, цены и на оригинал, и на аналог (с производителем аналога).';
+        }
+        if (preg_match('/длин|метраж|метров|сколько\s+метр|бухт|отрез|намотк/u', $text)) {
+            return 'Нужна цена за метр (или за единицу, в которой вы продаёте); точную длину и количество уточним при заказе. '
+                . 'Если продаёте только бухтами или отрезками — укажите, пожалуйста, длину бухты/отрезка и цену.';
+        }
+        if (preg_match('/город|регион|куда\s+(доставк|отгруз|везти)|адрес\w*\s+(доставк|получ)|где\s+(получ|забира)/u', $text)) {
+            $city = self::cityOf($sender->organization_legal_address ?? null);
+            if ($city !== null) {
+                return "Город: {$city}. Укажите, пожалуйста, цену со склада (самовывоз); доставку при необходимости согласуем при заказе.";
+            }
+        }
+
+        return null;
+    }
+
+    /** Город из адреса организации: «г. Казань», «Г.САНКТ-ПЕТЕРБУРГ», «Санкт-Петербург, улица …». */
+    public static function cityOf(?string $address): ?string
+    {
+        $a = trim((string) $address);
+        if ($a === '') {
+            return null;
+        }
+        $title = fn (string $s) => mb_convert_case(mb_strtolower(trim($s, " .,\t")), MB_CASE_TITLE);
+        if (preg_match('/(?:^|[\s,])(?:город\s+|гор\.\s*|г\.\s*|г\s+)([а-яё][а-яё\-]+(?:\s+[а-яё][а-яё\-]+)?)\s*(?:,|$)/iu', $a, $m)) {
+            return $title($m[1]);
+        }
+        if (preg_match('/москв|санкт-петербург/ui', $a, $m)) {
+            return mb_stripos($m[0], 'москв') !== false ? 'Москва' : 'Санкт-Петербург';
+        }
+        foreach (array_map('trim', explode(',', $a)) as $part) {
+            if ($part !== '' && !preg_match('/\d|област|край|район|респ|округ|ул\.|улица/ui', $part)) {
+                return $title($part);
+            }
+        }
+
+        return null;
+    }
+
+    /** «Приняли ли решение по нашему счёту/КП?», «пришёл ли файл?» (07.12.2026) — вежливый ответ вместо «информации нет». */
+    public static function followUpAnswer(object $question): ?string
+    {
+        $text = mb_strtolower((string) ($question->question_text ?? ''));
+        if (preg_match('/(решени|рассмотрел|актуальн)\w*.{0,60}(сч[её]т|кп\b|коммерческ|предложени)|(сч[её]т|кп\b|коммерческ\w*\s+предложени).{0,60}(решени|актуальн|рассмотр)|(пришл|пришёл|пришел|получил|дошл|дошёл|дошел)\w*\s+ли\b/u', $text)) {
+            return 'Спасибо, ваше предложение получили. Решение по закупке пока не принято — по итогам рассмотрения предложений вернёмся к вам.';
+        }
+
+        return null;
+    }
+
+    /** Тому же поставщику с того же ящика уже отправляли ответ за последние $hours часов. */
+    private static function recentlyRepliedTo(object $question, ?object $batch, int $hours): bool
+    {
+        return DB::connection('reports')->table('outgoing_replies')
+            ->where('supplier_id', (int) $question->supplier_id)
+            ->when($batch !== null, fn ($w) => $w->where('sender_id', (int) $batch->sender_id))
+            ->where('created_at', '>=', now()->subHours($hours))
+            ->exists();
+    }
+
+    /** Закрыть вопрос без письма (как silent-close у auto-close-questions). */
+    private static function closeSilently(object $question): void
+    {
+        $db = DB::connection('reports');
+        $db->table('supplier_questions')->where('id', (int) $question->question_id)->where('status', 'pending')
+            ->update(['status' => 'cancelled', 'answered_at' => now()]);
+        $db->table('email_conversations')->where('id', (int) $question->conversation_id)->update(['has_pending_question' => 0]);
     }
 
     private function forcedAnswer(object $question, array $items, array $decision): ?string
