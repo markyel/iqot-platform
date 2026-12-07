@@ -94,6 +94,16 @@ class ProcessSupplierQuestionJob implements ShouldQueue
 
                 return;
             }
+            // Типовые вопросы мониторинга и «решение по КП/счёту?» — правилом до ИИ: модель отвечала на них невпопад
+            // («просим подготовить КП» на уже присланное КП; «нужен оригинал Otis» по запросу мониторинга).
+            // Просьбу реквизитов (часто вместе с другими вопросами) по-прежнему отвечает ИИ, правило реквизитов — после.
+            $typical = self::requisitesAnswer($question, $sender ?? (object) ['organization_name' => 'x']) !== null ? null
+                : ((self::isMonitoringBatch($batchId) ? self::monitoringAnswer($question, $sender) : null) ?? self::followUpAnswer($question));
+            if ($typical !== null) {
+                $this->autoAnswer($loader, $batch, $sender, $question, self::forced($typical, $question));
+
+                return;
+            }
             $items = $loader->loadRequestItems($batchId);
             $authorAnswers = $loader->loadAuthorAnswers($batchId);
 
@@ -106,10 +116,7 @@ class ProcessSupplierQuestionJob implements ShouldQueue
             // «не вижу таблицу/вышлите ещё раз» → повтор позиций. LLM на длинном
             // промпте эти случаи стабильно не ловит, поэтому решаем в коде.
             if (!$decision['can_auto_answer']) {
-                $forced = self::requisitesAnswer($question, $sender)
-                    ?? (self::isMonitoringBatch($batchId) ? self::monitoringAnswer($question, $sender) : null)
-                    ?? self::followUpAnswer($question)
-                    ?? $this->forcedAnswer($question, $items, $decision);
+                $forced = self::requisitesAnswer($question, $sender) ?? $this->forcedAnswer($question, $items, $decision);
                 if ($forced !== null) {
                     $decision['can_auto_answer'] = true;
                     $decision['answer_text'] = $forced;
@@ -391,7 +398,9 @@ class ProcessSupplierQuestionJob implements ShouldQueue
     public static function followUpAnswer(object $question): ?string
     {
         $text = mb_strtolower((string) ($question->question_text ?? ''));
-        if (preg_match('/(решени|рассмотрел|актуальн)\w*.{0,60}(сч[её]т|кп\b|коммерческ|предложени)|(сч[её]т|кп\b|коммерческ\w*\s+предложени).{0,60}(решени|актуальн|рассмотр)|(пришл|пришёл|пришел|получил|дошл|дошёл|дошел)\w*\s+ли\b/u', $text)) {
+        // «Ознакомились ли с КП? Нужно ли подготовить счёт?» (Liftway, 07.12.2026): ИИ ответил «просим подготовить КП» на
+        // уже присланное КП — эти вопросы решаем правилом до ИИ.
+        if (preg_match('/(решени|рассмотрел|актуальн)\w*.{0,60}(сч[её]т|кп\b|коммерческ|предложени)|(сч[её]т|кп\b|коммерческ\w*\s+предложени).{0,60}(решени|актуальн|рассмотр)|(пришл|пришёл|пришел|получил|дошл|дошёл|дошел|ознакомил)\w*\s+ли\b|нужно\s+ли\s+(подготовить|выставить|сформировать)\s+сч[её]т/u', $text)) {
             return 'Спасибо, ваше предложение получили. Решение по закупке пока не принято — по итогам рассмотрения предложений вернёмся к вам.';
         }
 
