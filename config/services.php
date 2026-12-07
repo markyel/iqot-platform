@@ -316,6 +316,8 @@ return [
     // пополняется через API поставщиков ящиков на живых доменах.
     'personal_senders' => [
         'daily_limit' => (int) env('EMAILS_PERSONAL_DAILY_LIMIT', 150),
+        // Не больше N писем личного ящика за скользящий час (07.12.2026): план заявки расходится за день, а не за час.
+        'per_hour' => (int) env('EMAILS_PERSONAL_PER_HOUR', 12),
         'reserve_target' => (int) env('EMAILS_PERSONAL_RESERVE_TARGET', 10),
         'reserve_per_run' => (int) env('EMAILS_PERSONAL_RESERVE_PER_RUN', 4),
         'reserve_enabled' => (bool) env('EMAILS_PERSONAL_RESERVE_ENABLED', true),

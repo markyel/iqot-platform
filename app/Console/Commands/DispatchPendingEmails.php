@@ -110,8 +110,8 @@ class DispatchPendingEmails extends Command
                     ->whereColumn('rm.email', DB::raw('LOWER(eq.to_email)'))
                     ->where('rm.is_blocked', 1);
             })
-            ->groupBy('s.id', 's.email', 's.send_delay_seconds', 's.daily_limit', 's.emails_sent_today', 's.last_send_date', 's.smtp_server')
-            ->get(['s.id', 's.email', 's.send_delay_seconds', 's.daily_limit', 's.emails_sent_today', 's.last_send_date', 's.smtp_server']);
+            ->groupBy('s.id', 's.email', 's.send_delay_seconds', 's.daily_limit', 's.emails_sent_today', 's.last_send_date', 's.smtp_server', 's.pool')
+            ->get(['s.id', 's.email', 's.send_delay_seconds', 's.daily_limit', 's.emails_sent_today', 's.last_send_date', 's.smtp_server', 's.pool']);
 
         if ($senders->isEmpty()) {
             $this->info('No pending emails.');
@@ -129,6 +129,16 @@ class DispatchPendingEmails extends Command
             ->pluck('n', 'sender_id');
 
         $senders = collect(self::orderSenders($senders->all(), $aliasIds, $inFlight->all(), $today));
+
+        // Личный ящик клиента (пул personal) — не больше personal_per_hour писем за скользящий час (07.12.2026, решение
+        // владельца): без недельной ротации весь план заявки уходил с нового ящика за час (aurora@postserve.ru: 74 письма
+        // за 56 мин, 9,5% спам-отказов в тот же день). Заявка расходится за рабочий день.
+        $perHour = (int) config('services.personal_senders.per_hour', 12);
+        $personalIds = $senders->filter(fn ($x) => ($x->pool ?? null) === \App\Support\Senders\SenderPool::PERSONAL)->pluck('id')->all();
+        $sentHour = ($perHour > 0 && $personalIds !== []) ? DB::connection('reports')->table('email_queue')
+            ->whereIn('sender_id', $personalIds)->where('sent_at', '>=', now()->subHour())
+            ->selectRaw('sender_id, COUNT(*) as n')->groupBy('sender_id')->pluck('n', 'sender_id')->all() : [];
+        $hourlyHit = 0;
 
         // 4) Round-robin по ящикам: на каждый берём perSenderCap писем, ставим
         //    с накопительной задержкой по этому ящику (0, delay, 2·delay, …).
@@ -187,6 +197,14 @@ class DispatchPendingEmails extends Command
                     continue;
                 }
                 $perSenderCap = min($perSenderCap, $remainingDaily);
+            }
+            if ($perHour > 0 && ($sender->pool ?? null) === \App\Support\Senders\SenderPool::PERSONAL) {
+                $leftHour = $perHour - (int) ($sentHour[$sender->id] ?? 0) - (int) ($inFlight[$sender->id] ?? 0);
+                if ($leftHour <= 0) {
+                    $hourlyHit++;
+                    continue;
+                }
+                $perSenderCap = min($perSenderCap, $leftHour);
             }
             $server = mb_strtolower((string) $sender->smtp_server);
             if (isset($serverLeft[$server])) {
@@ -299,7 +317,7 @@ class DispatchPendingEmails extends Command
         }
 
         $this->info("Dispatched: {$dispatched} (senders: {$senders->count()}, получателей: "
-            . count($reserved) . ", на тик-лимите: {$totalCapHit}, на дневном лимите: {$dailyLimitHit}, на лимите аккаунта: {$serverCapHit}, на паузе по отписке: {$pausedHeld}) по каналам: " . json_encode($byChannel));
+            . count($reserved) . ", на тик-лимите: {$totalCapHit}, на дневном лимите: {$dailyLimitHit}, на лимите аккаунта: {$serverCapHit}, на паузе по отписке: {$pausedHeld}, личных на часовом лимите: {$hourlyHit}) по каналам: " . json_encode($byChannel));
         return self::SUCCESS;
     }
 
