@@ -21,6 +21,7 @@ class SupplierQuestionRulesTest extends TestCase
         $this->assertSame('Краснодар', J::cityOf('350061, КРАСНОДАРСКИЙ КРАЙ, ГОРОД КРАСНОДАР, УЛ ИМ. ИГНАТОВА, Д. 14'));
         $this->assertSame('Москва', J::cityOf('123001, Г.МОСКВА, УЛ. САДОВАЯ-КУДРИНСКАЯ, Д.25'));
         $this->assertSame('Екатеринбург', J::cityOf('Свердловская область, Екатеринбург, Посадская улица, 28А'));
+        $this->assertSame('Сириус', J::cityOf('федеральная территория Сириус, улица Акаций, 34, корп. 2'));
         $this->assertNull(J::cityOf(''));
     }
 

@@ -74,12 +74,17 @@ class ProcessSupplierQuestionJob implements ShouldQueue
                 // Повторная просьба реквизитов (07.12.2026, решение владельца): реквизиты ещё раз, но не чаще раза в
                 // сутки тому же поставщику с того же ящика — иначе тихо закрываем. Автору такие уходили впустую,
                 // через 4 дня поставщик получал «запрошенной информации у нас нет».
-                if (($requisites = self::requisitesAnswer($question, $sender)) !== null) {
+                // То же для типовых ответов мониторинга и «решение по счёту?»: по мониторингу каждая позиция — своё
+                // письмо, поставщик переспрашивает «сколько метров / какой город» по каждой.
+                $typical = self::requisitesAnswer($question, $sender)
+                    ?? (self::isMonitoringBatch($batchId) ? self::monitoringAnswer($question, $sender) : null)
+                    ?? self::followUpAnswer($question);
+                if ($typical !== null) {
                     if (self::recentlyRepliedTo($question, $batch, 24)) {
                         self::closeSilently($question);
-                        Log::info('ProcessSupplierQuestionJob: повтор реквизитов за сутки — закрыт без ответа', ['question_id' => $this->questionId]);
+                        Log::info('ProcessSupplierQuestionJob: повтор типового вопроса за сутки — закрыт без ответа', ['question_id' => $this->questionId]);
                     } else {
-                        $this->autoAnswer($loader, $batch, $sender, $question, self::forced($requisites, $question));
+                        $this->autoAnswer($loader, $batch, $sender, $question, self::forced($typical, $question));
                     }
 
                     return;
@@ -362,7 +367,7 @@ class ProcessSupplierQuestionJob implements ShouldQueue
     /** Город из адреса организации: «г. Казань», «Г.САНКТ-ПЕТЕРБУРГ», «Санкт-Петербург, улица …». */
     public static function cityOf(?string $address): ?string
     {
-        $a = trim((string) $address);
+        $a = trim((string) preg_replace('/федеральн\w*\s+территори\w*\s+/iu', 'г. ', (string) $address));
         if ($a === '') {
             return null;
         }
