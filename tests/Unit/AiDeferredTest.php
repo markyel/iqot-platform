@@ -116,6 +116,34 @@ class AiDeferredTest extends TestCase
         Http::assertNotSent(fn (Request $r) => str_starts_with($r->url(), self::RA));
     }
 
+    public function test_daytime_slot_reserved_for_urgent(): void
+    {
+        config(['services.openai_classifier.primary_concurrency' => 2, 'services.openai_classifier.primary_night_hours' => '',
+            'services.openai_classifier.defer.urgent_reserved_slots' => 1]);
+        $this->assertSame(1, OpenAIClassifierClient::urgentReservedSlots());
+        $held = Cache::lock('ai:primary:slot:1', 300); // место мониторинга занято, место срочных свободно
+        $this->assertTrue($held->get());
+        Http::fake([self::GW . '/*' => Http::response(self::ok('{"a":1}')), self::RA . '/*' => Http::response(self::ok('{"a":2}'))]);
+
+        try {
+            $this->client()->jsonCompletion('gpt-4o', 's', 'u', 400, 0.0, ['defer' => true]);
+            $this->fail('несрочный не должен занять место срочных');
+        } catch (AiDeferredException) {
+        }
+        $this->assertSame(['a' => 1], $this->client()->jsonCompletion('gpt-4o', 's', 'u'), 'срочный идёт на свой шлюз');
+        $held->release();
+    }
+
+    public function test_no_reservation_at_night(): void
+    {
+        config(['services.openai_classifier.primary_concurrency' => 2, 'services.openai_classifier.primary_concurrency_night' => 3,
+            'services.openai_classifier.primary_night_hours' => '23-7', 'services.openai_classifier.defer.urgent_reserved_slots' => 1]);
+        $this->assertSame(0, OpenAIClassifierClient::urgentReservedSlots(new \DateTimeImmutable('2026-12-07 22:30:00', new \DateTimeZone('UTC')))); // 01:30 МСК
+        $this->assertSame(1, OpenAIClassifierClient::urgentReservedSlots(new \DateTimeImmutable('2026-12-07 09:00:00', new \DateTimeZone('UTC')))); // 12:00 МСК
+        config(['services.openai_classifier.primary_concurrency' => 1]);
+        $this->assertSame(0, OpenAIClassifierClient::urgentReservedSlots(new \DateTimeImmutable('2026-12-07 09:00:00', new \DateTimeZone('UTC'))), 'одно место — не резервируем');
+    }
+
     public function test_disabled_behaves_as_before(): void
     {
         config(['services.openai_classifier.defer.enabled' => false]);

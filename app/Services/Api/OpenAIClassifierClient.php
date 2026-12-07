@@ -315,7 +315,7 @@ class OpenAIClassifierClient
         }
         // Ждём место дольше срочных (5 с): воркеров мониторинга больше, чем мест, — на коротком ожидании они
         // откладывали проверки при почти свободной 3090 (06.12.2026: 683 отсрочки при загрузке ~0,3 места из 2).
-        $slot = $this->acquirePrimarySlot((int) config('services.openai_classifier.defer.slot_wait_seconds', 20));
+        $slot = $this->acquirePrimarySlot((int) config('services.openai_classifier.defer.slot_wait_seconds', 20), self::urgentReservedSlots());
         if ($slot === false) {
             DeferredAi::deferred();
             throw new AiDeferredException('AI deferred: primary busy');
@@ -373,17 +373,18 @@ class OpenAIClassifierClient
     /**
      * Место у основного (свой шлюз — одна 3090 на все проекты, 25.11.2026): не больше primary_concurrency запросов
      * разом; ждём освобождения до $waitSeconds (срочным — 5 с), иначе — резерв. null — без ограничения, false — мест нет.
+     * $skip — первые места не трогаем (несрочным днём: они за срочными, urgentReservedSlots()).
      *
      * @return \Illuminate\Contracts\Cache\Lock|false|null
      */
-    private function acquirePrimarySlot(int $waitSeconds = 5): mixed
+    private function acquirePrimarySlot(int $waitSeconds = 5, int $skip = 0): mixed
     {
         $n = self::primaryConcurrency();
         if ($n <= 0) {
             return null;
         }
         for ($try = 0; $try < max(1, $waitSeconds * 2); $try++) {
-            for ($i = 0; $i < $n; $i++) {
+            for ($i = min($skip, $n - 1); $i < $n; $i++) {
                 $lock = \Illuminate\Support\Facades\Cache::lock("ai:primary:slot:{$i}", $this->timeout + 30);
                 if ($lock->get()) {
                     return $lock;
@@ -404,14 +405,37 @@ class OpenAIClassifierClient
         $cfg = (array) config('services.openai_classifier', []);
         $day = (int) ($cfg['primary_concurrency'] ?? 0);
         $night = (int) ($cfg['primary_concurrency_night'] ?? 0);
-        if ($night <= 0 || !preg_match('~^(\d{1,2})-(\d{1,2})$~', (string) ($cfg['primary_night_hours'] ?? ''), $m)) {
-            return $day;
+
+        return $night > 0 && self::isNightHours($now) ? $night : $day;
+    }
+
+    /** Сейчас ночные часы шлюза (primary_night_hours по МСК, «23-7»). */
+    public static function isNightHours(?\DateTimeInterface $now = null): bool
+    {
+        if (!preg_match('~^(\d{1,2})-(\d{1,2})$~', (string) config('services.openai_classifier.primary_night_hours', ''), $m)) {
+            return false;
         }
         $h = (int) \Carbon\Carbon::instance($now ?? now())->timezone('Europe/Moscow')->format('G');
         [$from, $to] = [(int) $m[1], (int) $m[2]];
-        $isNight = $from > $to ? ($h >= $from || $h < $to) : ($h >= $from && $h < $to);
 
-        return $isNight ? $night : $day;
+        return $from > $to ? ($h >= $from || $h < $to) : ($h >= $from && $h < $to);
+    }
+
+    /**
+     * Сколько мест шлюза днём только для срочных задач (07.12.2026, решение владельца): утром мониторинг занимал оба
+     * места, тексты писем и разбор ответов наполовину уходили в RouterAI. Ночью (больше мест, срочных почти нет) — 0.
+     * Несрочным всегда остаётся хотя бы одно место.
+     */
+    public static function urgentReservedSlots(?\DateTimeInterface $now = null): int
+    {
+        $cfg = (array) config('services.openai_classifier', []);
+        $reserved = (int) ($cfg['defer']['urgent_reserved_slots'] ?? 0);
+        $n = self::primaryConcurrency($now);
+        if ($reserved <= 0 || $n <= 1 || self::isNightHours($now)) {
+            return 0;
+        }
+
+        return min($reserved, $n - 1);
     }
 
     /** Ответ основного пустой или не JSON — перезапрос через резерв (у своего шлюза бывает, 25.11.2026). */

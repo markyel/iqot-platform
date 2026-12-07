@@ -742,6 +742,8 @@ return [
             'backup_rub_per_day' => (float) env('AI_DEFER_BACKUP_RUB_PER_DAY', 100),
             // Сколько несрочный вызов ждёт место на шлюзе, прежде чем отложиться (срочные ждут 5 с).
             'slot_wait_seconds' => (int) env('AI_DEFER_SLOT_WAIT_SECONDS', 20),
+            // Днём первые N мест шлюза — только срочным (письма, разбор ответов, вопросы); ночью — всем.
+            'urgent_reserved_slots' => (int) env('AI_URGENT_RESERVED_SLOTS', 1),
         ],
     ],
 
