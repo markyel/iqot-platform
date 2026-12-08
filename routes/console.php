@@ -179,6 +179,11 @@ Schedule::command('emails:dispatch-replies')
     ->weekdays()
     ->between('8:00', '21:00')
     ->withoutOverlapping();
+// Ежедневная проверка отправленных ответов (08.12.2026): после окна отправки (22:00 МСК) — правила + оценка ИИ.
+Schedule::command('emails:audit-replies')
+    ->dailyAt('22:20')
+    ->timezone('Europe/Moscow')
+    ->withoutOverlapping();
 
 // Идентификация неопознанных писем (второй проход, замена n8n «Process Unidentified
 // Emails v4»). Письма с потерянным токеном, не привязанные на приёме. В n8n был крон
