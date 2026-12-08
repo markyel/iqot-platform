@@ -92,7 +92,8 @@ class ClientFeedback
             if ($listing) {
                 DB::table('mp_listing_item_hidden')->insertOrIgnore(['listing_id' => $listing->id, 'program_item_id' => $item->id,
                     'reason' => 'client', 'detail' => $verdict, 'created_at' => now()]);
-                if (in_array($listing->status, [MpListing::STATUS_ACTIVE, MpListing::STATUS_SUSPICIOUS], true)) {
+                // Сайт на паузе не обходится — без перепроверки, только скрытие (recorded).
+                if (in_array($listing->status, [MpListing::STATUS_ACTIVE, MpListing::STATUS_SUSPICIOUS], true) && !$listing->site?->isBlocked()) {
                     self::queueStrictRecheck([$listing->id]);
                     $status = 'checking';
                 }
@@ -130,14 +131,18 @@ class ClientFeedback
         $listings = MpListing::query()->with('site')->where('product_id', $item->product_id)->where('bench', false)
             ->whereIn('status', [MpListing::STATUS_ACTIVE, MpListing::STATUS_SUSPICIOUS])->get()
             ->reject(fn ($l) => isset($hidden[$l->id . ':' . $item->id]))->values();
+        // Сайт на паузе (антибот, расхождения с КП) планировщик не обходит — его страницы не ждём.
+        [$paused, $listings] = $listings->partition(fn ($l) => (bool) $l->site?->isBlocked());
         self::queueStrictRecheck($listings->pluck('id')->all());
         $status = $listings->isEmpty() ? 'done' : 'checking';
         $fid = DB::table('mp_client_feedback')->insertGetId([
             'program_id' => $program->id, 'program_item_id' => $item->id, 'api_client_id' => $apiClientId,
             'verdict' => 'doubtful', 'comment' => $comment, 'status' => $status,
             'snapshot' => json_encode(['item' => $this->itemSnapshot($item),
-                'listings' => $listings->map(fn ($l) => $this->listingSnapshot($l))->all()], JSON_UNESCAPED_UNICODE),
-            'result' => $status === 'done' ? json_encode(['checked' => 0, 'removed' => 0, 'price_changed' => 0]) : null,
+                'listings' => $listings->map(fn ($l) => $this->listingSnapshot($l))->values()->all(),
+                'paused_site_listings' => $paused->pluck('id')->values()->all()], JSON_UNESCAPED_UNICODE),
+            'result' => $status === 'done' ? json_encode(['checked' => 0, 'removed' => 0, 'price_changed' => 0,
+                'skipped_paused_site' => $paused->count()]) : null,
             'resolved_at' => $status === 'done' ? now() : null,
             'created_at' => now(), 'updated_at' => now(),
         ]);
@@ -169,7 +174,7 @@ class ClientFeedback
             if ($f->verdict === 'doubtful') {
                 $snap = json_decode((string) $f->snapshot, true) ?: [];
                 $ids = array_column((array) ($snap['listings'] ?? []), 'listing_id');
-                $now = MpListing::query()->whereIn('id', $ids)->get()->keyBy('id');
+                $now = MpListing::query()->with('site')->whereIn('id', $ids)->get()->keyBy('id');
                 $pending = $now->filter(fn ($l) => self::pending($l, $created))->count();
                 if ($pending > 0 && !$timeout) {
                     continue;
@@ -179,11 +184,12 @@ class ClientFeedback
                 $changed = $now->filter(fn ($l) => in_array($l->status, [MpListing::STATUS_ACTIVE, MpListing::STATUS_SUSPICIOUS], true)
                     && (float) ($before[$l->id]['price'] ?? 0) !== (float) ($l->price ?? 0))->count();
                 $this->close($f->id, 'done', ['checked' => count($ids) - $pending, 'not_checked' => $pending,
-                    'removed' => $removed, 'price_changed' => $changed]);
+                    'removed' => $removed, 'price_changed' => $changed,
+                    'skipped_paused_site' => count((array) ($snap['paused_site_listings'] ?? []))]);
                 $out['done']++;
                 continue;
             }
-            $l = $f->listing_id ? MpListing::query()->find($f->listing_id) : null;
+            $l = $f->listing_id ? MpListing::query()->with('site')->find($f->listing_id) : null;
             if ($l === null || in_array($l->status, [MpListing::STATUS_MISMATCH, MpListing::STATUS_GONE], true)) {
                 $this->close($f->id, 'confirmed', ['listing_status' => $l?->status, 'note' => $this->lastNote($f->listing_id)]);
                 $out['confirmed']++;
@@ -204,6 +210,10 @@ class ClientFeedback
     private static function pending(MpListing $l, \Carbon\Carbon $since): bool
     {
         if (!in_array($l->status, [MpListing::STATUS_ACTIVE, MpListing::STATUS_SUSPICIOUS], true)) {
+            return false;
+        }
+        // Сайт встал на паузу после отметки — перепроверки не будет, не ждём.
+        if ($l->site?->isBlocked()) {
             return false;
         }
 
