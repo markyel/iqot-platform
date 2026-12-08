@@ -360,6 +360,16 @@ class ProcessSupplierQuestionJob implements ShouldQueue
 
             return self::itemLine($item);
         };
+        // Ссылка на этот товар на другом сайте — к ответам «фото / ТЗ / код / доп. данные» (без БД — в тестах — без неё).
+        $link = function () use ($question, &$item): string {
+            try {
+                $url = self::otherSiteLink($question, $item ??= self::monitoringItem($question));
+            } catch (\Throwable) {
+                $url = null;
+            }
+
+            return $url !== null ? " Для ориентира — этот товар на другом сайте: {$url}" : '';
+        };
         if (preg_match('/скрин|доказательств|подтвержд\w*\s+(наличи\w*\s+)?цен|где\s+(вы\s+)?(видел|увидел|нашл|взял)\w*\s+.{0,20}цен|откуда\s+(у\s+вас\s+)?(эта\s+)?цен/u', $text)) {
             return 'Пришлите, пожалуйста, актуальную цену на эту позицию — будем ориентироваться на неё.';
         }
@@ -370,17 +380,17 @@ class ProcessSupplierQuestionJob implements ShouldQueue
                 . '. Пришлите, пожалуйста, КП на этот товар.';
         }
         if (preg_match('/фото|фотограф|снимок|шильд|черт[её]ж|схем[ау]|изображени|общ\w*\s+вид|внешн\w*\s+вид|(?<![а-яё])тз(?![а-яё])|техническ\w*\s+задани|опросн\w*\s+лист/u', $text)) {
-            return 'Фото, ТЗ и чертежей нет — есть только название и артикул. ' . $about() . ' Подберите, пожалуйста, по артикулу производителя.';
+            return 'Фото, ТЗ и чертежей нет — есть только название и артикул. ' . $about() . ' Подберите, пожалуйста, по артикулу производителя.' . $link();
         }
         // Маркировка «Честный знак», ЭДО — не доверенность и не способ получения (их отвечает ИИ: «самовывоз»).
         if (preg_match('/маркировк|честн\w*\s+знак|(?<![а-яё])чз(?![а-яё])|вывод\w*\s+из\s+оборот|(?<![а-яё])эдо(?![а-яё])|диадок|сбис/u', $text)) {
             return 'Сейчас нужно только КП для согласования закупки; маркировку и оформление документов решим при заказе.';
         }
         if (preg_match('/код\w*\s+товара|ваш\w*\s+код|код\w*\s+(по\s+)?(наш|ваш)\w*\s+(каталог|сайт|номенклатур)|наш\w*\s+код/u', $text)) {
-            return 'Кода по вашему каталогу у нас нет. ' . $about() . ' Подберите, пожалуйста, по артикулу производителя.';
+            return 'Кода по вашему каталогу у нас нет. ' . $about() . ' Подберите, пожалуйста, по артикулу производителя.' . $link();
         }
         if (preg_match('/дополнительн\w*\s+(данн|информац|сведени)|(более\s+)?(подробн|полн)\w*\s+(данн|информац|описани|наименовани)|подробнее\s+(о|про|по)\s+позици/u', $text)) {
-            return 'Других данных по позиции нет. ' . $about() . ' Если нужно что-то конкретное — напишите, что именно.';
+            return 'Других данных по позиции нет. ' . $about() . ' Если нужно что-то конкретное — напишите, что именно.' . $link();
         }
         if (preg_match('/оригинал|аналог|замен/u', $text)) {
             return 'Интересуют оба варианта: укажите, пожалуйста, цены и на оригинал, и на аналог (с производителем аналога).';
@@ -415,6 +425,59 @@ class ProcessSupplierQuestionJob implements ShouldQueue
         }
 
         return $id > 0 ? $db->table('request_items')->where('id', $id)->first(['id', 'name', 'article', 'brand']) : null;
+    }
+
+    /**
+     * Страница этого товара на ДРУГОМ сайте (решение владельца 08.12.2026: «вот такой товар» вместо фото/ТЗ/кода).
+     * Из найденных мониторингом: активная, сайт не на паузе, не сайт спрашивающего поставщика, не домены заказчика
+     * (reports.blocked_domains) и не стоп-лист пула; видимая позиции программы (ItemScope, скрытые пары). Первыми — с
+     * артикулом на странице (oem_exact / structured_sku), затем с ценой и доверием сайта.
+     */
+    public static function otherSiteLink(object $question, ?object $item): ?string
+    {
+        if ($item === null) {
+            return null;
+        }
+        $ask = DB::table('mp_asks')->where('request_item_id', (int) $item->id)
+            ->orderByRaw('supplier_id = ? desc', [(int) ($question->supplier_id ?? 0)])->first(['product_id', 'program_id', 'site_id']);
+        if ($ask === null) {
+            return null;
+        }
+        $reports = DB::connection('reports');
+        $supplier = $reports->table('suppliers')->where('id', (int) ($question->supplier_id ?? 0))->first(['email', 'website']);
+        $host = fn (?string $u) => $u ? preg_replace('~^www\.~', '', mb_strtolower((string) (parse_url(str_contains($u, '//') ? $u : 'http://' . $u, PHP_URL_HOST) ?: ''))) : '';
+        $own = array_filter([$host($supplier->website ?? null),
+            str_contains((string) ($supplier->email ?? ''), '@') ? mb_strtolower(substr(strrchr((string) $supplier->email, '@'), 1)) : '']);
+        $stop = array_merge(array_map('mb_strtolower', (array) config('monitoring.hybrid.pool_exclude', [])),
+            $reports->table('blocked_domains')->pluck('domain')->map(fn ($d) => mb_strtolower((string) $d))->all());
+        $pi = DB::table('program_items')->where('program_id', (int) $ask->program_id)->where('product_id', (int) $ask->product_id)->first();
+        $productCodes = \App\Support\Monitoring\ItemScope::productCodes([(int) $ask->product_id])[(int) $ask->product_id] ?? [];
+
+        $rows = DB::table('mp_listings as l')->join('mp_sites as s', 's.id', '=', 'l.site_id')
+            ->where('l.product_id', (int) $ask->product_id)->where('l.bench', false)->where('l.status', 'active')
+            ->where(fn ($w) => $w->whereNull('s.blocked_until')->orWhere('s.blocked_until', '<', now()))
+            ->when($ask->site_id, fn ($w) => $w->where('l.site_id', '!=', (int) $ask->site_id))
+            ->where(fn ($w) => $w->whereNull('s.supplier_id')->orWhere('s.supplier_id', '!=', (int) ($question->supplier_id ?? 0)))
+            ->orderByRaw("l.match_method in ('oem_exact','structured_sku') desc")->orderByRaw('l.price is not null desc')
+            ->orderByDesc('s.trust_level')->orderByDesc('l.checked_at')
+            ->limit(30)->get(['l.id', 'l.url', 'l.matched_codes', 'l.match_method', 'l.match_evidence', 's.domain']);
+        $hidden = $pi ? \App\Support\Monitoring\ItemScope::hiddenPairs($rows->pluck('id')->all()) : [];
+        foreach ($rows as $l) {
+            $d = preg_replace('~^www\.~', '', mb_strtolower((string) $l->domain));
+            $blocked = fn (string $x) => $x !== '' && ($d === $x || str_ends_with($d, '.' . $x));
+            if (array_filter($own, $blocked) || array_filter($stop, $blocked)) {
+                continue;
+            }
+            if ($pi && (isset($hidden[$l->id . ':' . $pi->id]) || !\App\Support\Monitoring\ItemScope::allows(
+                \App\Support\Monitoring\ItemScope::itemCodes($pi), $productCodes,
+                \App\Support\Monitoring\ItemScope::listingCodes($l->matched_codes, $l->match_method, $l->match_evidence)))) {
+                continue;
+            }
+
+            return (string) $l->url;
+        }
+
+        return null;
     }
 
     private static function itemArticle(?object $item): ?string
