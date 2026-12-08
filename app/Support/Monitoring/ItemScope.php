@@ -51,17 +51,17 @@ final class ItemScope
 
     /**
      * Страницы, скрытые от позиций (ListingItemAffinity, 08.12.2026): деталь вместо товара или страница ближе к другой
-     * позиции того же товара.
+     * позиции того же товара; client — заказчик отметил ошибку (ClientFeedback).
      *
      * @param array<int,int> $listingIds
-     * @return array<string,true> "listing_id:program_item_id"
+     * @return array<string,string> "listing_id:program_item_id" => причина
      */
     public static function hiddenPairs(array $listingIds): array
     {
         $out = [];
         foreach (array_chunk(array_values(array_unique(array_filter(array_map('intval', $listingIds)))), 2000) as $chunk) {
-            foreach (DB::table('mp_listing_item_hidden')->whereIn('listing_id', $chunk)->get(['listing_id', 'program_item_id']) as $h) {
-                $out[$h->listing_id . ':' . $h->program_item_id] = true;
+            foreach (DB::table('mp_listing_item_hidden')->whereIn('listing_id', $chunk)->get(['listing_id', 'program_item_id', 'reason']) as $h) {
+                $out[$h->listing_id . ':' . $h->program_item_id] = (string) $h->reason;
             }
         }
 

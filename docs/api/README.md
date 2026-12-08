@@ -331,6 +331,8 @@ curl -H "Authorization: Bearer $KEY" "https://iqot.ru/api/v1/monitoring/programs
 | `DELETE /monitoring/programs/{id}/items/{client_ref}` | Снять позицию с мониторинга |
 | `GET /monitoring/programs/{id}/prices` | Цены, изменившиеся с `updated_since` (курсор) |
 | `GET /monitoring/programs/{id}/export` | Вся программа в CSV (UTF-8, `;`) — для Excel и разовых выгрузок |
+| `POST /monitoring/programs/{id}/feedback` | Ваши отметки: оффер — ошибка или верен, позиция — сомнения (пакетом до 1000) |
+| `GET /monitoring/programs/{id}/feedback` | Отметки и итоги перепроверки (`since`, `client_ref`, курсор) |
 
 ### Позиции и сопоставление
 
@@ -367,6 +369,13 @@ curl -H "Authorization: Bearer $KEY" "https://iqot.ru/api/v1/monitoring/programs
 | `web_price` | Цена получена со страницы сайта поставщика |
 | `email_confirmed` | Поставщик подтвердил цену сайта по почте (`email_confirmed_at`) |
 | `kp` | Есть КП / счёт поставщика по этому товару (`kp.price`, `kp.received_at`) |
+| `doubtful` | Сомнительно: доверие к сайту понижено — источник виден, но не входит в сводку |
+| `web_superseded` | Цена сайта опровергнута КП — в сводку идёт цена КП |
+| `client_rejected` | Вы отметили источник как ошибку — виден вам, но не входит в сводку |
+| `rechecking` | Источник сейчас перепроверяется по вашей отметке |
+
+У каждого источника есть `source_id` (`L…` — страница сайта, `K…` — КП без страницы) — на него
+ссылаются отметки (см. «Обратная связь»).
 
 `summary` — сводка по сопоставимым ценам (рубли, розница или «от», без оптовых уровней):
 `best_price`, `min`, `median`, `max`, `sources_priced`. Цена источника — цена сайта, а где её нет
@@ -396,6 +405,43 @@ curl -H "Authorization: Bearer $KEY" "https://iqot.ru/api/v1/monitoring/programs
 Рекомендуемая частота — не чаще раза в час: цены на сайтах перепроверяются раз в несколько дней.
 Для разовых и офлайн-задач удобнее `GET …/export` (CSV).
 
+### Обратная связь по результатам
+
+Если при работе с ценами (вручную или автоматически) вы видите ошибку — сообщите, это бесплатно:
+
+```bash
+curl -X POST https://iqot.ru/api/v1/monitoring/programs/mon_01J…/feedback \
+  -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+  -d '{"items":[
+        {"client_ref":"M003712","source_id":"L189981","verdict":"wrong_product","comment":"нет замка в комплекте"},
+        {"client_ref":"M18299","verdict":"doubtful"}
+      ]}'
+# → {"results":[{"index":0,"feedback_id":"fb_12","status":"checking"},
+#               {"index":1,"feedback_id":"fb_13","status":"checking","sources_rechecking":7}],
+#    "accepted":2,"rejected":0}
+```
+
+| `verdict` | `source_id` | Что происходит |
+|---|---|---|
+| `wrong_product` | обязателен | Не тот товар (другой вариант, комплектация, деталь) |
+| `wrong_price` | обязателен | Товар тот, цена не та |
+| `analog` | обязателен | Аналог вместо оригинала |
+| `ok` | обязателен | Источник верен: отменяет ваши прежние отметки об ошибке по нему и защищает его от автоматического скрытия |
+| `doubtful` | не нужен | Офферы позиции вызывают сомнения: все её источники перепроверяются строго, прямо сейчас |
+
+- Отмеченный как ошибка источник **сразу** уходит из вашей сводки (`summary`, `best_price`, CSV) и
+  остаётся среди источников с флагом `client_rejected`. Позиция попадает в следующий `GET …/prices?updated_since`.
+- Страницу мы перепроверяем строго. Итог — в `GET …/feedback`: `confirmed` — ошибка подтвердилась,
+  страница снята у всех; `not_confirmed` — перепроверка ошибки не нашла (у вас источник остаётся скрытым,
+  отметку можно снять `ok`); `not_checked` — страница не перепроверилась за 3 дня. КП без страницы
+  (`K…`) не перепроверяются — статус `recorded`.
+- `doubtful` завершается статусом `done` и счётом в `result`: `checked`, `removed` (снято как другой товар),
+  `price_changed`.
+- Ошибки, которые вы присылаете, используются для улучшения поиска и сопоставления.
+- Ошибки по записям (позиция не найдена, неверный `source_id`) — в `results[].error`: `item_not_found`,
+  `item_not_matched`, `invalid_verdict`, `invalid_source_id`, `source_not_found`. Повтор той же отметки,
+  пока она в работе, возвращает её же (`duplicate: true`). Лимит — 30 вызовов в минуту.
+
 ### Покрытие и тарификация
 
 `items.covered` — позиции со свежей ценой (обновлена за `target_freshness_days`). Мониторинг
@@ -412,7 +458,7 @@ curl -H "Authorization: Bearer $KEY" "https://iqot.ru/api/v1/monitoring/programs
 | 403 | `monitoring_not_available` | Мониторинг не входит в текущий тариф |
 | 404 | `not_found` | Программа/позиция/импорт не найдены (или принадлежат другому ключу клиента) |
 | 422 | `validation_error` | Некорректные поля (`details` — по полям) |
-| 429 | `rate_limit_exceeded` | Загрузка позиций — 10 rpm, выгрузка CSV — 6 rpm |
+| 429 | `rate_limit_exceeded` | Загрузка позиций — 10 rpm, выгрузка CSV — 6 rpm, отметки — 30 rpm |
 
 ---
 

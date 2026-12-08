@@ -276,6 +276,10 @@ Schedule::command('monitoring:dispatch-checks')
 Schedule::command('monitoring:dispatch-discovery')
     ->everyTenMinutes()
     ->withoutOverlapping();
+// Отметки заказчиков (08.12.2026): итоги строгих перепроверок отмеченных страниц.
+Schedule::command('monitoring:feedback resolve')
+    ->everyTenMinutes()
+    ->withoutOverlapping();
 // Итоги поиска (found/not_found), свежесть позиций, покрытие программ.
 Schedule::command('monitoring:refresh-coverage')
     ->everyFifteenMinutes()

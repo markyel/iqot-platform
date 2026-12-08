@@ -64,14 +64,19 @@ class ListingItemAffinity
                 }
             }
             $listingIds = $listings->flatten(1)->pluck('id')->all();
-            $have = [];
+            // Пары, которые заказчик отметил «верно», не скрываем; скрытые по отметке заказчика (client) — не наши.
+            $want = array_diff_key($want, ClientFeedback::confirmedPairs($listingIds));
+            $have = $ours = [];
             foreach (array_chunk($listingIds, 2000) as $ids) {
-                foreach (DB::table('mp_listing_item_hidden')->whereIn('listing_id', $ids)->get(['listing_id', 'program_item_id']) as $h) {
+                foreach (DB::table('mp_listing_item_hidden')->whereIn('listing_id', $ids)->get(['listing_id', 'program_item_id', 'reason']) as $h) {
                     $have[$h->listing_id . ':' . $h->program_item_id] = true;
+                    if (in_array($h->reason, ['part_of', 'closer_item'], true)) {
+                        $ours[$h->listing_id . ':' . $h->program_item_id] = true;
+                    }
                 }
             }
             $add = array_diff_key($want, $have);
-            $remove = array_diff_key($have, $want);
+            $remove = array_diff_key($ours, $want);
             $out['hidden'] += count($want);
             $out['added'] += count($add);
             $out['removed'] += count($remove);
@@ -87,7 +92,8 @@ class ListingItemAffinity
             foreach (array_chunk(array_keys($remove), 500) as $keys) {
                 foreach ($keys as $k) {
                     [$lid, $iid] = explode(':', $k);
-                    DB::table('mp_listing_item_hidden')->where('listing_id', (int) $lid)->where('program_item_id', (int) $iid)->delete();
+                    DB::table('mp_listing_item_hidden')->where('listing_id', (int) $lid)->where('program_item_id', (int) $iid)
+                        ->whereIn('reason', ['part_of', 'closer_item'])->delete();
                 }
             }
             $rows = [];

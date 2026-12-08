@@ -312,6 +312,72 @@ class MonitoringProgramController extends Controller
      * позицию × источник с ценой (позиции без цены — одной строкой). Для 10–30 тыс. позиций —
      * потоком, без лимита страницы.
      */
+    /**
+     * Отметки заказчика (08.12.2026): оффер — ошибка/верен, позиция — сомнения (ClientFeedback). Пакетом до 1000.
+     * Бесплатно; ошибка сразу уходит из сводки этого заказчика, у остальных — после нашей строгой перепроверки.
+     */
+    public function storeFeedback(Request $request, string $id): JsonResponse
+    {
+        $rid = $this->rid($request);
+        $program = $this->find($request, $id);
+        if (!$program) {
+            return $this->error(404, 'not_found', 'Program not found.', $rid);
+        }
+        $v = Validator::make($request->all(), [
+            'items' => 'required|array|min:1|max:1000',
+            'items.*.client_ref' => 'required|string|max:100',
+            'items.*.verdict' => 'required|string|in:' . implode(',', \App\Services\Monitoring\ClientFeedback::VERDICTS),
+            'items.*.source_id' => 'nullable|string|max:32',
+            'items.*.comment' => 'nullable|string|max:1000',
+        ]);
+        if ($v->fails()) {
+            return $this->error(422, 'validation_error', 'Invalid feedback.', $rid, $v->errors()->toArray());
+        }
+        $results = (new \App\Services\Monitoring\ClientFeedback())->submit($program, $this->client($request)->id, $request->input('items'));
+
+        return response()->json([
+            'results' => array_values($results),
+            'accepted' => count(array_filter($results, fn ($r) => !isset($r['error']))),
+            'rejected' => count(array_filter($results, fn ($r) => isset($r['error']))),
+        ])->header('X-Request-Id', $rid);
+    }
+
+    /** Отметки программы и их итоги (курсор по id; since — изменённые с момента, ISO 8601). */
+    public function feedback(Request $request, string $id): JsonResponse
+    {
+        $rid = $this->rid($request);
+        $program = $this->find($request, $id);
+        if (!$program) {
+            return $this->error(404, 'not_found', 'Program not found.', $rid);
+        }
+        try {
+            $since = $request->query('since') ? \Carbon\Carbon::parse((string) $request->query('since')) : null;
+        } catch (\Throwable) {
+            return $this->error(422, 'validation_error', 'since must be ISO 8601.', $rid);
+        }
+        $limit = min(1000, max(1, (int) $request->query('limit', 500)));
+        $q = DB::table('mp_client_feedback as f')->join('program_items as pi', 'pi.id', '=', 'f.program_item_id')
+            ->where('f.program_id', $program->id)->orderBy('f.id')
+            ->select('f.*', 'pi.client_ref');
+        if ($since) {
+            $q->where('f.updated_at', '>=', $since);
+        }
+        if ($ref = $request->query('client_ref')) {
+            $q->where('pi.client_ref', (string) $ref);
+        }
+        if ($cursor = (int) preg_replace('/^fb_/', '', (string) $request->query('cursor', '0'))) {
+            $q->where('f.id', '>', $cursor);
+        }
+        $rows = $q->limit($limit + 1)->get();
+        $next = $rows->count() > $limit ? 'fb_' . $rows->slice(0, $limit)->last()->id : null;
+
+        return response()->json([
+            'feedback' => $rows->take($limit)->map(fn ($f) => \App\Services\Monitoring\ClientFeedback::toArray($f, (string) $f->client_ref))->values(),
+            'next_cursor' => $next,
+            'server_time' => now()->toIso8601String(),
+        ])->header('X-Request-Id', $rid);
+    }
+
     public function export(Request $request, string $id)
     {
         $rid = $this->rid($request);
@@ -334,7 +400,7 @@ class MonitoringProgramController extends Controller
                         $s = $p['summary'] ?? null;
                         $base = [$i->client_ref, $i->raw_name, $i->raw_brand, $i->raw_article, $i->match_status,
                             $s['best_price'] ?? null, $s['min'] ?? null, $s['median'] ?? null, $s['max'] ?? null, $s['sources_priced'] ?? 0];
-                        $priced = collect($p['sources'])->filter(fn ($x) => ($x['price'] !== null || $x['kp'] !== null) && $x['status'] === 'active' && empty($x['flags']['doubtful']));
+                        $priced = collect($p['sources'])->filter(fn ($x) => ($x['price'] !== null || $x['kp'] !== null) && $x['status'] === 'active' && empty($x['flags']['doubtful']) && empty($x['flags']['client_rejected']));
                         if ($priced->isEmpty()) {
                             fputcsv($out, array_merge($base, array_fill(0, 13, null)), ';');
                             continue;
@@ -412,6 +478,7 @@ class MonitoringProgramController extends Controller
             $superseded = $l->price !== null && $kpUsable && !$webReliable;
             $doubtful = $l->price !== null && !$kpUsable && !$webReliable;
             $row = [
+                'source_id' => 'L' . $l->id,
                 'source_type' => 'site',
                 'supplier_domain' => $l->site?->domain,
                 'url' => $l->url,
@@ -431,6 +498,9 @@ class MonitoringProgramController extends Controller
                     'kp' => $v !== null,
                     'doubtful' => $doubtful,
                     'web_superseded' => $superseded,
+                    // Отметка заказчика (ClientFeedback): ставится в scopeSources по позиции.
+                    'client_rejected' => false,
+                    'rechecking' => $l->recheck_reason === 'client',
                 ],
                 'email_confirmed_at' => $l->confirmed_at?->toIso8601String(),
                 'kp' => $v ? ['price' => $v['price'], 'currency' => $v['currency'], 'vat_included' => $v['vat_included'],
@@ -463,6 +533,7 @@ class MonitoringProgramController extends Controller
                 $kpRow = ['price' => (float) $o->price, 'currency' => $o->currency, 'vat_included' => $o->vat_included,
                     'received_at' => $o->received_at?->toIso8601String()];
                 $row = [
+                    'source_id' => 'K' . $o->id,
                     'source_type' => 'kp',
                     'supplier_domain' => $s ? self::supplierDomain($s) : null,
                     'url' => null,
@@ -470,11 +541,12 @@ class MonitoringProgramController extends Controller
                     'price_unit' => null, 'price_unit_qty' => null, 'availability' => null,
                     'observed_at' => $o->received_at?->toIso8601String(), 'status' => 'active',
                     'flags' => ['web_price' => false, 'email_confirmed' => false, 'kp' => true,
-                        'doubtful' => false, 'web_superseded' => false],
+                        'doubtful' => false, 'web_superseded' => false, 'client_rejected' => false, 'rechecking' => false],
                     'email_confirmed_at' => null, 'kp' => $kpRow, 'site_trust_level' => null,
                     'product_id' => $o->product_id,
                     // КП пула запрашивалось по позиции конкретной программы (её названию/артикулу).
                     '_program' => (int) ($askProgram[$o->ask_id] ?? 0),
+                    '_kid' => (int) $o->id,
                 ];
                 if ($withHistory) {
                     $row['history'] = [['observed_at' => $kpRow['received_at'], 'price' => $kpRow['price'], 'currency' => $o->currency, 'source' => 'kp']];
@@ -498,9 +570,20 @@ class MonitoringProgramController extends Controller
         $narrow = \App\Support\Monitoring\ItemScope::isNarrow($itemCodes, $productCodes);
 
         // Страницы, скрытые от позиции: деталь вместо товара / ближе к другой позиции того же товара (08.12.2026).
+        // Отмеченные заказчиком как ошибка — видны ему с флагом client_rejected, в сводку не идут.
         $hidden = \App\Support\Monitoring\ItemScope::hiddenPairs(collect($sources)->pluck('_lid')->filter()->all());
-        $visible = collect($sources)->filter(function ($s) use ($i, $itemCodes, $productCodes, $narrow, $hidden) {
-            if (!empty($s['_lid']) && isset($hidden[$s['_lid'] . ':' . $i->id])) {
+        $rejectedKp = collect($sources)->contains(fn ($s) => !empty($s['_kid']))
+            ? \App\Services\Monitoring\ClientFeedback::rejectedOffers([(int) $i->id]) : [];
+        $sources = collect($sources)->map(function ($s) use ($i, $hidden, $rejectedKp) {
+            if ((!empty($s['_lid']) && ($hidden[$s['_lid'] . ':' . $i->id] ?? null) === 'client')
+                || (!empty($s['_kid']) && isset($rejectedKp[$i->id . ':' . $s['_kid']]))) {
+                $s['flags']['client_rejected'] = true;
+            }
+
+            return $s;
+        });
+        $visible = $sources->filter(function ($s) use ($i, $itemCodes, $productCodes, $narrow, $hidden) {
+            if (!empty($s['_lid']) && isset($hidden[$s['_lid'] . ':' . $i->id]) && empty($s['flags']['client_rejected'])) {
                 return false;
             }
             if (!$narrow) {
@@ -521,7 +604,7 @@ class MonitoringProgramController extends Controller
         }
 
         return collect($visible)
-            ->map(fn ($s) => \Illuminate\Support\Arr::except($s, ['_codes', '_program', '_outlier', '_lid']))->values();
+            ->map(fn ($s) => \Illuminate\Support\Arr::except($s, ['_codes', '_program', '_outlier', '_lid', '_kid']))->values();
     }
 
     /** Домен поставщика из КП: сайт, иначе домен почты (кроме бесплатной почты). */
@@ -556,7 +639,9 @@ class MonitoringProgramController extends Controller
 
             return $s;
         // Правило 2: «сомнительные» (flags.doubtful) в сводку не идут, но остаются среди источников.
+        // Отмеченные заказчиком как ошибка (flags.client_rejected) — тоже.
         })->filter(fn ($s) => $s['_price'] !== null && $s['status'] === 'active' && empty($s['flags']['doubtful'])
+            && empty($s['flags']['client_rejected'])
             && $s['_currency'] === 'RUB' && $s['price_kind'] !== 'wholesale_tier')->sortBy('_gross')->values();
         $prices = $priced->pluck('_gross')->all();
         $n = count($prices);

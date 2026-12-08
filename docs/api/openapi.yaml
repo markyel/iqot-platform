@@ -22,6 +22,7 @@ info:
     - `GET /submissions/{id}` — 1 запрос в 15 секунд на `(ключ + id)`
     - `POST /monitoring/programs/{id}/items` — 10 rpm на ключ
     - `GET /monitoring/programs/{id}/export` — 6 rpm на ключ
+    - `POST /monitoring/programs/{id}/feedback` — 30 rpm на ключ
     - Всё вместе — 60 rpm на ключ
 
     Ответ при превышении: `429 rate_limit_exceeded` + `Retry-After: <seconds>`.
@@ -478,6 +479,94 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '422': { $ref: '#/components/responses/BadRequest' }
 
+  /monitoring/programs/{id}/feedback:
+    parameters:
+      - $ref: '#/components/parameters/ProgramId'
+    post:
+      tags: [Monitoring]
+      summary: Отметки заказчика по результатам
+      description: |
+        Оффер — ошибка (`wrong_product`, `wrong_price`, `analog`) или верен (`ok`), нужен `source_id` источника;
+        позиция — сомнения (`doubtful`, без `source_id`): все её источники перепроверяются строго.
+        Ошибка сразу уходит из вашей сводки (флаг `client_rejected`); у других заказчиков — только если её
+        подтвердит перепроверка. Бесплатно. Пакетом до 1000 записей; ошибки по записям — в `results[].error`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [items]
+              properties:
+                items:
+                  type: array
+                  minItems: 1
+                  maxItems: 1000
+                  items:
+                    type: object
+                    required: [client_ref, verdict]
+                    properties:
+                      client_ref: { type: string }
+                      verdict: { type: string, enum: [wrong_product, wrong_price, analog, ok, doubtful] }
+                      source_id: { type: [string, 'null'], example: L189981 }
+                      comment: { type: [string, 'null'], maxLength: 1000 }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  results:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        index: { type: integer }
+                        feedback_id: { type: string, example: fb_12 }
+                        status: { type: string, enum: [checking, recorded, done] }
+                        duplicate: { type: boolean }
+                        sources_rechecking: { type: integer }
+                        error: { type: string, enum: [item_not_found, item_not_matched, invalid_verdict, invalid_source_id, source_not_found] }
+                  accepted: { type: integer }
+                  rejected: { type: integer }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/BadRequest' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+    get:
+      tags: [Monitoring]
+      summary: Отметки и итоги перепроверки
+      parameters:
+        - name: since
+          in: query
+          description: Отметки, изменившиеся с момента (ISO 8601)
+          schema: { type: string, format: date-time }
+        - name: client_ref
+          in: query
+          schema: { type: string }
+        - name: cursor
+          in: query
+          schema: { type: string, example: fb_12 }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 1000, default: 500 }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  feedback:
+                    type: array
+                    items: { $ref: '#/components/schemas/MonitoringFeedback' }
+                  next_cursor: { type: [string, 'null'] }
+                  server_time: { type: string, format: date-time }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/BadRequest' }
+
   /monitoring/programs/{id}/export:
     parameters:
       - $ref: '#/components/parameters/ProgramId'
@@ -918,6 +1007,25 @@ components:
         match_note: { type: [string, 'null'] }
         last_priced_at: { type: [string, 'null'], format: date-time }
 
+    MonitoringFeedback:
+      type: object
+      properties:
+        feedback_id: { type: string, example: fb_12 }
+        client_ref: { type: string }
+        source_id: { type: [string, 'null'] }
+        verdict: { type: string, enum: [wrong_product, wrong_price, analog, ok, doubtful] }
+        comment: { type: [string, 'null'] }
+        status:
+          type: string
+          enum: [checking, confirmed, not_confirmed, not_checked, recorded, withdrawn, done]
+          description: |
+            checking — перепроверяется; confirmed — ошибка подтверждена, источник снят у всех; not_confirmed —
+            перепроверка ошибки не нашла (у вас источник скрыт); not_checked — не перепроверился за 3 дня;
+            recorded — принято без перепроверки (КП, ok); withdrawn — отменено вашей отметкой ok; done — итог doubtful.
+        result: { type: [object, 'null'], description: 'Итог перепроверки (для doubtful — checked, removed, price_changed)' }
+        created_at: { type: string, format: date-time }
+        resolved_at: { type: [string, 'null'], format: date-time }
+
     MonitoringPriceFlags:
       type: object
       description: Признаки цены (независимые, у цены может быть несколько)
@@ -927,6 +1035,8 @@ components:
         kp: { type: boolean, description: 'Есть КП / счёт поставщика по этому товару' }
         doubtful: { type: boolean, description: 'Сомнительно: доверие к сайту понижено (поймано расхождение цены) — источник виден, но исключён из summary/best_price' }
         web_superseded: { type: boolean, description: 'Web-цена опровергнута КП (price_mismatch): в summary/best_price идёт цена из поля kp, а не price' }
+        client_rejected: { type: boolean, description: 'Вы отметили источник как ошибку (POST …/feedback) — виден, но исключён из summary/best_price/CSV' }
+        rechecking: { type: boolean, description: 'Источник перепроверяется по отметке заказчика' }
 
     MonitoringPriceSource:
       type: object
@@ -936,6 +1046,7 @@ components:
         `source_type=kp` — только КП поставщика без страницы товара (режим hybrid, запрос КП профильным
         поставщикам IQOT): `url` и `price` пусты, цена — в `kp`.
       properties:
+        source_id: { type: string, example: L189981, description: 'Идентификатор источника для отметок (L… — страница сайта, K… — КП без страницы)' }
         source_type: { type: string, enum: [site, kp] }
         supplier_domain: { type: [string, 'null'], example: zaplift.ru }
         url: { type: [string, 'null'], format: uri, description: 'Страница поставщика, откуда получена цена (null для source_type=kp)' }
