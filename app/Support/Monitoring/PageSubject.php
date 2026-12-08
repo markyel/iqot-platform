@@ -129,9 +129,11 @@ final class PageSubject
      * клиентов («Башмак … комплект 4 шт» и «Башмак … противовеса T=16мм») видят одни и те же страницы.
      *
      * @param array<int|string,string> $names id позиции => название
+     * @param array<int|string,int> $programs id позиции => программа: «заметно ближе» (разрыв 2 балла) делит только
+     *        позиции одной программы — у разных клиентов это обычно одно изделие под разными названиями
      * @return array<int|string,int|string> id скрытой позиции => id позиции, которой страница отдана
      */
-    public static function closer(array $names, string $subject): array
+    public static function closer(array $names, string $subject, array $programs = []): array
     {
         if (count($names) < 2) {
             return [];
@@ -198,7 +200,8 @@ final class PageSubject
         $hide = [];
         foreach ($score as $id => $s) {
             // Разные позиции — ближайшей; похожие — только если страница заметно ближе к одной (на 2 балла).
-            if ($id !== $best && $s < $score[$best] && ($differ($best, $id) || $score[$best] - $s >= 2)) {
+            $sameProgram = !isset($programs[$id], $programs[$best]) || $programs[$id] === $programs[$best];
+            if ($id !== $best && $s < $score[$best] && ($differ($best, $id) || ($sameProgram && $score[$best] - $s >= 2))) {
                 $hide[$id] = $best;
             }
         }

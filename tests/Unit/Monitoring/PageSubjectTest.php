@@ -62,5 +62,8 @@ class PageSubjectTest extends TestCase
         $same = [105 => self::SHOE, 2075 => 'Башмак в сборе со вкладышем противовеса T=16мм L=80мм Kone'];
         $this->assertSame([], S::closer($same, 'bashmak protivovesa v sbore s vkladishem km652435g16 kone'));
         $this->assertSame([], S::closer($same, 'km652435g16 bashmak protivovesa'));
+        // Разные клиенты, одно изделие под разными названиями — не делим и при разрыве в баллах.
+        $dcss = [1 => 'КОНТРОЛЛЕР ПРИВОДА ДВЕРЕЙ DCSS5-E OTIS GBA24350BH1', 2 => 'Конвертер-контроллер тип DCSS5-E basic unit (DO5EM)'];
+        $this->assertSame([], S::closer($dcss, 'kontroller privoda dk dcss v e otis gca24350bh10', [1 => 1, 2 => 2]));
     }
 }

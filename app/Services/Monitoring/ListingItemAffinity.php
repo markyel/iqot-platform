@@ -53,7 +53,11 @@ class ListingItemAffinity
                             $visible[$iid] = $name;
                         }
                     }
-                    foreach (PageSubject::closer($visible, $subject) as $iid => $best) {
+                    $progs = [];
+                    foreach ($group as $i) {
+                        $progs[(int) $i->id] = (int) $i->program_id;
+                    }
+                    foreach (PageSubject::closer($visible, $subject, $progs) as $iid => $best) {
                         $ref = (string) ($group->firstWhere('id', $best)->client_ref ?? $best);
                         $want[(int) $l->id . ':' . $iid] = ['closer_item', "ближе к {$ref}"];
                     }
