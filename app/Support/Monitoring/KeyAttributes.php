@@ -242,8 +242,14 @@ final class KeyAttributes
      * сайты пишут то производителя двери, то марку лифта (M003712, 08.12.2026, решение владельца). Обратное (нам нужна
      * деталь Otis, на странице Fermator/BLT — M02384), две марки лифтов или два производителя — расхождение.
      */
-    public static function compatibleBrands(array $attrs, string $key, string $pageValue): bool
+    public static function compatibleBrands(array $attrs, string $key, string $pageValue, string $evidence): bool
     {
+        // Только когда товар опознан моделью («Varidor 30» на странице): «Индикатор направления движения [Macpuarsa]»
+        // без модели совпал бы с индикатором любой марки.
+        $hasModel = array_filter($attrs, fn ($a) => ($a['kind'] ?? null) === 'model' && self::modelTerms($a) !== []) !== [];
+        if (!$hasModel || self::missingModel($attrs, $evidence) !== null) {
+            return false;
+        }
         $k = mb_strtolower(trim($key));
         $lat = fn (string $s): string => \Illuminate\Support\Str::ascii(mb_strtolower($s), 'ru');
         $page = $lat($pageValue);

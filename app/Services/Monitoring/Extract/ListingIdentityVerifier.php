@@ -64,7 +64,7 @@ class ListingIdentityVerifier
             if (($v['verdict'] ?? null) === 'conflict' && in_array(mb_strtolower($vKey), $ourKeys, true)
                 && !KeyAttributes::sameValue($attrs, $vKey, (string) ($v['page'] ?? ''))
                 && !KeyAttributes::numericClose($attrs, $vKey, (string) ($v['page'] ?? ''))
-                && !KeyAttributes::compatibleBrands($attrs, $vKey, (string) ($v['page'] ?? ''))) {
+                && !KeyAttributes::compatibleBrands($attrs, $vKey, (string) ($v['page'] ?? ''), $llmEvidence . ' ' . $context)) {
                 $attrHit = trim(($v['key'] ?? '') . ': ' . ($v['page'] ?? ''));
                 break;
             }
