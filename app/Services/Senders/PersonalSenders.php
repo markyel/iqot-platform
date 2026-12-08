@@ -64,6 +64,15 @@ class PersonalSenders
             return ['status' => 'no_org', 'message' => 'Не заполнены данные организации'];
         }
         if ($s = $this->current($user)) {
+            // Ящик на домене из стоп-листа гварда Mail.ru (08.12.2026, решение владельца): письма поставщикам на Mail.ru с него
+            // не уходят — при чистом ящике в резерве меняем (работа переезжает, приём на старом остаётся).
+            if (self::onMailruGuard((string) $s->email) && ($newId = $this->assignFromReserve($user, $s, true)) !== null) {
+                DB::connection(self::CONN)->table('senders')->where('id', $s->id)->update(['sending_disabled' => 1,
+                    'block_reason' => 'заменён: домен в стоп-листе Mail.ru ' . now()->format('d.m.Y'), 'updated_at' => now()]);
+
+                return ['status' => 'ok', 'sender_id' => $newId, 'replaced' => (int) $s->id];
+            }
+
             return ['status' => 'ok', 'sender_id' => (int) $s->id];
         }
         $old = $user->sender_id ? DB::connection(self::CONN)->table('senders')->where('id', $user->sender_id)->first() : null;
@@ -183,7 +192,15 @@ class PersonalSenders
             fn ($e) => !isset($mailru[mb_strtolower((string) substr(strrchr((string) $e, '@'), 1))])));
     }
 
-    private function assignFromReserve(User $user, ?object $old): ?int
+    public static function onMailruGuard(string $email): bool
+    {
+        $d = mb_strtolower((string) substr(strrchr($email, '@'), 1));
+
+        return $d !== '' && in_array($d, array_map('mb_strtolower', (array) config('services.email_dispatch.mailru_blocked_sender_domains', [])), true);
+    }
+
+    /** $cleanOnly — только ящики вне доменов гварда Mail.ru (замена ящика на таком домене). */
+    private function assignFromReserve(User $user, ?object $old, bool $cleanOnly = false): ?int
     {
         $db = DB::connection(self::CONN);
         $cfg = (array) config('services.mailbox_replenish', []);
@@ -203,6 +220,9 @@ class PersonalSenders
         $pickedId = null;
         foreach ($this->reserveQuery()->get()->sort(fn ($a, $b) => $rank($a) <=> $rank($b)) as $cand) {
             $cd = mb_strtolower((string) substr(strrchr((string) $cand->email, '@'), 1));
+            if ($cleanOnly && isset($mailru[$cd])) {
+                continue;
+            }
             if (str_starts_with((string) $cand->notes, 'резерв личных ящиков') && !self::hasDkim($cd)) {
                 continue;
             }
