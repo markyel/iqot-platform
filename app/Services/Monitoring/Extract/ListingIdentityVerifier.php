@@ -41,6 +41,12 @@ class ListingIdentityVerifier
         if ($llm !== null && !empty($llm['is_analog'])) {
             return $this->reject('analog', $llmEvidence);
         }
+        // Деталь нашего товара (или наоборот): «Вкладыш башмака B22» за «Башмак B22» (M18299, 08.12.2026 — модель, размер,
+        // бренд совпали, ИИ счёл тем же товаром).
+        // Судим по цитате, которой ИИ опознал товар (адрес в $context — каталожные разделы «башмаки/…» дали бы ложное).
+        if (($part = self::partOf((string) $product->name, $llmEvidence)) !== null) {
+            return $this->reject('part_of', $part);
+        }
         // Ключевые признаки наименования (сторона, исполнение, этаж, типоразмер, модель, бренд) расходятся со
         // страницей → другой вариант (M02384: цены китайских отводок BLT/Fermator за отводку OTIS Techna).
         // Признак, о котором страница молчит (часто бренд), — не противоречие.
@@ -240,6 +246,78 @@ class ListingIdentityVerifier
     {
         return ['accepted' => true, 'method' => $method, 'confidence' => $confidence, 'reason' => 'ok', 'evidence' => mb_substr($evidence, 0, 400),
             'attr_note' => $attrNote, 'extra_note' => $extraNote];
+    }
+
+    /**
+     * «Деталь, а не сам товар» (08.12.2026, M18299): главное слово нашего названия («башмак») на странице стоит не
+     * первым и в другой форме — «вкладыш башмака», «ролик башмака»; или наоборот — наш «Вкладыш башмака», а на странице
+     * «Башмак … с вкладышем». Главное слово — первое кириллическое не-прилагательное из начала названия.
+     * null — не деталь (или не судим: нет цитаты / слова слишком короткие).
+     */
+    public static function partOf(string $ourName, string $identity): ?string
+    {
+        $words = fn (string $s) => array_values(array_filter(preg_split('/[^\p{Cyrillic}\p{Latin}0-9]+/u', mb_strtolower($s)) ?: [], fn ($w) => $w !== ''));
+        $adj = fn (string $w) => (bool) preg_match('/(ый|ий|ой|ая|яя|ое|ее|ые|ие|ого|его|ому|ему|ую|юю|ых|их|ым|им)$/u', $w);
+        // «Комплект/набор» — упаковка, не другой предмет («Комплект башмаков» = «Башмак (компл. 2 шт)»).
+        $neutral = fn (string $w) => (bool) preg_match('/^(комплект|компл|набор|к-т)/u', $w);
+        $head = function (array $ws) use ($adj, $neutral): ?int {
+            foreach (array_slice($ws, 0, 4, true) as $i => $w) {
+                if (preg_match('/^\p{Cyrillic}{4,}$/u', $w) && !$adj($w) && !$neutral($w)) {
+                    return $i;
+                }
+            }
+
+            return null;
+        };
+        $ours = $words($ourName);
+        $page = array_slice($words($identity), 0, 8);
+        if (($oi = $head($ours)) === null || ($pi = $head($page)) === null || $neutral($ours[0]) || $neutral($page[0])) {
+            return null;
+        }
+        $stem = fn (string $w) => mb_substr($w, 0, max(4, mb_strlen($w) - 2));
+        $ourHead = $ours[$oi];
+        $pageHead = $page[$pi];
+        // Только явные детали: «блок/устройство/панель/модуль/реле X» на страницах — это обычно сам X (скан 08.12.2026:
+        // «Блок дополнительных контактов SZ-A22» = «Дополнительный контакт SZ-A22», «Устройство привода дверей» = «Привод»).
+        $part = fn (string $w) => (bool) preg_match('/^(вкладыш|вставк|накладк|катушк|лыж|ролик|ротор|статор|корпус|сегмент|шунт|рычаг|кабел|пружин|втулк|шкив|крышк|прокладк|щ[её]тк|программатор|шестерн|подшипник|амортизатор|уплотнител|фиксатор|кронштейн|замок|замк|ключ|шайб|болт|винт|гайк|датчик|лампа|предохранител|резистор|конденсатор|разъ[её]м)/u', $w);
+        if (str_starts_with($pageHead, $stem($ourHead)) || str_starts_with($ourHead, $stem($pageHead))) {
+            return null; // тот же предмет
+        }
+        // Наше название само называет предмет страницы («Башмак (вкладыш) тип GG BFK5» — «Вкладыш башмака BFK5»).
+        foreach ($ours as $w) {
+            if ($w === $pageHead) {
+                return null;
+            }
+        }
+        // Страница про деталь нашего товара: сразу за её главным словом — наше в косвенной форме («вкладыш башмака»,
+        // «вкладыш для башмака»). Через «с/со» («панель с преобразователем») — не судим.
+        foreach ($part($pageHead) ? array_slice($page, $pi + 1, 2) : [] as $k => $w) {
+            if ($w === 'для') {
+                continue;
+            }
+            if (!$adj($w) && $w !== $ourHead && str_starts_with($w, $stem($ourHead))) {
+                return "{$pageHead} {$w}";
+            }
+            if (!$adj($w)) {
+                break;
+            }
+        }
+        // Наоборот: наш товар — деталь («вкладыш башмака»), а на странице — целое С ним («башмак с вкладышем»).
+        $withOurs = false;
+        foreach ($page as $k => $w) {
+            if (in_array($w, ['с', 'со'], true) && isset($page[$k + 1]) && str_starts_with($page[$k + 1], $stem($ourHead))) {
+                $withOurs = true;
+            }
+        }
+        if ($withOurs && $part($ourHead)) {
+            foreach (array_slice($ours, $oi + 1, 3) as $w) {
+                if (str_starts_with($pageHead, $stem($w)) && $w !== $pageHead) {
+                    return "{$pageHead} ≠ {$ourHead} {$w}";
+                }
+            }
+        }
+
+        return null;
     }
 
     private function reject(string $reason, string $evidence): array
