@@ -34,8 +34,34 @@ class SupplierQuestionRulesTest extends TestCase
         $this->assertStringContainsString('за метр', (string) J::monitoringAnswer(self::q('Не указан метраж троса'), $s));
         $this->assertStringContainsString('и на аналог', (string) J::monitoringAnswer(self::q('Есть разные варианты, оригинал и не оригинал? Вам какой необходим?'), $s));
         $this->assertStringContainsString('Город: Казань', (string) J::monitoringAnswer(self::q('Уточните пожалуйста, в каком городе планируете закупать продукцию?'), $s));
-        $this->assertNull(J::monitoringAnswer(self::q('Просим уточнить более полное наименование выключателя.'), $s));
         $this->assertNull(J::monitoringAnswer(self::q('В каком городе?'), (object) ['organization_legal_address' => '']));
+        $this->assertNull(J::monitoringAnswer(self::q('Когда планируете закупку?'), $s));
+    }
+
+    /** Вопросы, на которые 08.12.2026 отвечал владелец, — теперь правилом. */
+    public function test_monitoring_answers_owner_dec8(): void
+    {
+        $s = (object) ['organization_legal_address' => ''];
+        $relay = (object) ['name' => 'Реле миниатюрное 24VDC (контакты 6A 240VAC)', 'article' => '2961105', 'brand' => 'Phoenix'];
+        $board = (object) ['name' => 'Плата интерфейса станции упраления LOPCB тип G03 лифта Kone', 'article' => 'KM763600G03', 'brand' => 'KONE'];
+        $a = fn (string $t, ?object $item = null) => (string) J::monitoringAnswer(self::q($t), $s, $item ?? $relay);
+
+        $this->assertStringContainsString('Других данных по позиции нет', $a('Пришлите дополнительные данные из заявки, возникла необходимость.'));
+        $this->assertStringContainsString('артикул 2961105 (Phoenix)', $a('Просим уточнить более полное наименование выключателя.'));
+        $this->assertStringContainsString('Фото, ТЗ и чертежей нет', $a('Пришлите ТЗ (техническое задание) на панель управления XAA26220D1 (KZ10-1100D1), так как готового решения нет.'));
+        $this->assertStringContainsString('артикул KM763600G03', $a('Прошу для более точного подбора прислать общий вид с двух сторон платы и номенклатуру.', $board));
+        $this->assertStringContainsString('Готовы рассмотреть', $a('К сожалению, сейчас есть только продукция ISC (Китай). Минимальная партия — 5 шт. Вас это устраивает?'));
+        $this->assertStringContainsString('только КП', $a('Позиция 2961105 (PHOENIX) подлежит обязательной маркировке в системе ЧЗ. Если Вам не нужна маркировка, напишите письмо.'));
+        $this->assertStringContainsString('Кода по вашему каталогу у нас нет', $a('пришлите код товара Техенерго'));
+        $this->assertStringContainsString('артикул производителя 2961105', $a('Проверьте, пожалуйста, расхождение в описании: по данным производителя расстояние срабатывания 50 мм, а не 40 мм.'));
+        $this->assertStringContainsString('актуальную цену', $a('Прошу сделать скрин и прислать мне (доказательство наличия цены 14 211,67 руб на странице товара).'));
+        // Чужие случаи прогона по истории (08.12.2026) — не перехватываем.
+        $this->assertStringContainsString('Фото, ТЗ', $a('Подскажите пожалуйста, нет ли у Вас возможности фото сделать маркировки?'));
+        $this->assertNull(J::monitoringAnswer(self::q('Если ваш заказ меньше 100 000 руб., готовы ли вы рассмотреть оформление на физлицо (с чеком и QR-кодом)?'), $s, $relay));
+        $this->assertNull(J::monitoringAnswer(self::q('Просим прислать способ получения по счету: самовывоз, доставка до ТК или самовывоз курьером по доверенности.'), $s, $relay));
+        // Цена сайта из названия проверочного запроса в ответ не попадает.
+        $this->assertSame('Позиция: «Контактор D 4P», артикул LC1DT32P7.',
+            J::itemLine((object) ['name' => 'Контактор D 4P — на вашем сайте 14 211,67 ₽', 'article' => 'LC1DT32P7', 'brand' => '']));
     }
 
     public function test_follow_up_answers(): void
