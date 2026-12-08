@@ -154,7 +154,16 @@ class ReplyAuditor
             $sender->organization_name ?? null, ($sender->organization_inn ?? null) ? 'ИНН ' . $sender->organization_inn : null,
             ($sender->organization_kpp ?? null) ? 'КПП ' . $sender->organization_kpp : null,
             ($sender->organization_legal_address ?? null) ? 'адрес ' . $sender->organization_legal_address : null,
-            ($sender->organization_phone ?? null) ? 'тел. ' . $sender->organization_phone : null,
+            ($sender->organization_actual_address ?? null) ? 'факт. адрес ' . $sender->organization_actual_address : null,
+            ($sender->organization_phone ?? null) ? 'тел. организации ' . $sender->organization_phone : null,
+            ($sender->organization_email ?? null) ? 'e-mail организации ' . $sender->organization_email : null,
+            ($sender->organization_director_name ?? null) ? 'директор ' . $sender->organization_director_name : null,
+        ])) : '';
+        // Контактное лицо — сотрудник, от чьего ящика идёт переписка: его ФИО, телефон и e-mail — тоже настоящие данные.
+        $person = $sender ? implode('; ', array_filter([
+            ($sender->sender_full_name ?? null) ?: ($sender->sender_name ?? null),
+            ($sender->phone ?? null) ? 'тел. ' . $sender->phone : null,
+            ($sender->email ?? null) ? 'e-mail ' . $sender->email : null,
         ])) : '';
         $system = <<<TXT
 Ты проверяешь ответы, которые закупщик отправил поставщику на его вопрос по запросу цены. Ответ уже ушёл. Оцени его.
@@ -163,7 +172,7 @@ class ReplyAuditor
 Если запрос «мониторинговый» — закупщику нужна цена за единицу каталога; фото, ТЗ, чертежей у него нет, есть только название и артикул; город — город его организации; оригинал и аналог интересны оба.
 
 Ошибка (verdict="wrong"), если ответ:
-- выдумывает факты: реквизиты, адрес, телефон, ИНН не из данных организации ниже; несуществующие документы, сроки, объёмы;
+- выдумывает факты: реквизиты, адрес, телефон, ИНН, e-mail, ФИО не из данных организации и не из данных сотрудника ниже (телефон, e-mail и ФИО сотрудника — настоящие контакты, их указывать можно); несуществующие документы, сроки, объёмы;
 - обещает то, чего закупщик не решал: подтверждает заказ, оплату, договор, согласие на счёт;
 - раскрывает внутреннюю кухню (что это мониторинг цен, кто конечный заказчик) или называет чужие цены как обязательство;
 - отвечает не на тот вопрос или противоречит вопросу;
@@ -177,6 +186,7 @@ TXT;
             . "Поставщик: {$supplier}\n"
             . ($item ? 'Позиция: ' . ProcessSupplierQuestionJob::itemLine($item) . "\n" : '')
             . ($org !== '' ? "Данные организации закупщика: {$org}\n" : "Данные организации закупщика: нет\n")
+            . ($person !== '' ? "Сотрудник закупщика, который ведёт переписку (контактное лицо): {$person}\n" : '')
             . "\nВопрос поставщика:\n" . mb_substr($question !== '' ? $question : '(вопрос не сохранён)', 0, 2000)
             . "\n\nНаш ответ:\n" . mb_substr($answer, 0, 2000);
         $raw = $this->client->jsonCompletion($this->model, $system, $user, 600);
