@@ -54,9 +54,11 @@ class PersonalSenders
      * @return array{status: string, sender_id?: int, replaced?: int, message?: string}
      *         status: ok | anonymous | no_org | no_reserve | error
      */
-    public function ensure(User $user): array
+    public function ensure(User $user, bool $openPersonal = false): array
     {
-        if (self::mode($user) === self::MODE_ANONYMOUS) {
+        // $openPersonal — у пользователя, переведённого в анонимный режим, остались открытые ЛИЧНЫЕ заявки: их ящик
+        // держим исправным (заявка дорабатывает с личного ящика, новые — анонимные).
+        if (!$openPersonal && self::mode($user) === self::MODE_ANONYMOUS) {
             return ['status' => 'anonymous'];
         }
         if (!$user->client_organization_id
@@ -127,6 +129,15 @@ class PersonalSenders
         }
 
         return (int) $s->id;
+    }
+
+    /** Владельцы открытых личных заявок (любой ящик) — их ящик проверяет senders:personal-check даже в анонимном режиме. */
+    public static function ownersWithOpenPersonal(): array
+    {
+        $ids = DB::connection(self::CONN)->table('requests')->where('send_mode', self::MODE_PERSONAL)
+            ->whereNotIn('status', ['completed', 'cancelled'])->pluck('id');
+
+        return array_values(array_unique(array_filter(array_map(fn ($id) => self::ownerUserId((int) $id), $ids->all()))));
     }
 
     /** Владельцы открытых личных заявок без исправного ящика — им ящик выдаёт senders:personal-check. */

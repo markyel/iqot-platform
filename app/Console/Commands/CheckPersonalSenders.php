@@ -20,16 +20,18 @@ class CheckPersonalSenders extends Command
     public function handle(PersonalSenders $personal): int
     {
         $withOpen = PersonalSenders::ownersWaiting();
+        // Переведённые в анонимный режим, но с открытыми личными заявками — их ящик тоже держим исправным (08.12.2026).
+        $openPersonal = PersonalSenders::ownersWithOpenPersonal();
         $users = User::query()
             ->when($this->option('user'), fn ($q, $id) => $q->where('id', (int) $id))
-            ->where(fn ($q) => $q->whereNull('send_mode')->orWhere('send_mode', PersonalSenders::MODE_PERSONAL))
+            ->where(fn ($q) => $q->whereNull('send_mode')->orWhere('send_mode', PersonalSenders::MODE_PERSONAL)->orWhereIn('id', $openPersonal))
             ->whereNotNull('client_organization_id')
             ->where(fn ($q) => $q->whereNotNull('sender_id')->orWhereIn('id', $withOpen))
             ->get();
         $n = ['ok' => 0, 'issued' => 0, 'replaced' => 0, 'fail' => 0];
         foreach ($users as $u) {
             $before = (int) $u->sender_id;
-            $r = $personal->ensure($u);
+            $r = $personal->ensure($u, in_array((int) $u->id, $openPersonal, true));
             if ($r['status'] !== 'ok') {
                 $n['fail']++;
                 $this->warn("#{$u->id} {$u->email}: {$r['status']} " . ($r['message'] ?? ''));
