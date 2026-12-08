@@ -8,6 +8,10 @@ return [
 
     'enabled' => (bool) env('MONITORING_ENABLED', false),
 
+    // Какие страницы товара видит каждая позиция (ListingItemAffinity, 08.12.2026): деталь вместо товара, страница ближе
+    // к другой позиции. Пересчёт в refresh-coverage; выключить — false (скрытые пары останутся как есть).
+    'item_affinity' => (bool) env('MONITORING_ITEM_AFFINITY', true),
+
     // Решение владельца (2026-10-14): вежливый обход (robots.txt, лимит на домен) с UA браузера.
     'user_agent' => env('MONITORING_UA', env('EMAILS_ANALYZE_UA', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0.0.0 Safari/537.36')),
 

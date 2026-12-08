@@ -58,9 +58,10 @@ class VerificationPlanner
                 ->where('a.created_at', '>', now()->subDays(self::ASK_COOLDOWN_DAYS))->where('a.status', '!=', MpAsk::STATUS_CANCELLED))
             ->orderBy('pi.program_id')
             ->get(['l.id', 'l.site_id', 'l.product_id', 'l.price', 'l.currency', 'l.vat_included', 'l.availability', 'l.observed_at',
-                'l.confirmed_price', 'l.matched_codes', 'l.match_method', 'l.match_evidence', 's.supplier_id', 'pi.program_id', 'pi.identity_codes']);
+                'l.confirmed_price', 'l.matched_codes', 'l.match_method', 'l.match_evidence', 's.supplier_id', 'pi.program_id', 'pi.identity_codes', 'pi.id as item_id']);
         $productCodes = ItemScope::productCodes($raw->pluck('product_id')->all());
-        $rows = $raw->filter(fn ($r) => ItemScope::allows(ItemScope::itemCodes($r), $productCodes[(int) $r->product_id] ?? [],
+        $hidden = ItemScope::hiddenPairs($raw->pluck('id')->all());
+        $rows = $raw->filter(fn ($r) => !isset($hidden[$r->id . ':' . $r->item_id]) && ItemScope::allows(ItemScope::itemCodes($r), $productCodes[(int) $r->product_id] ?? [],
             ItemScope::listingCodes($r->matched_codes, $r->match_method, $r->match_evidence)))
             ->unique(fn ($r) => $r->id . '|' . $r->program_id)->values();
 

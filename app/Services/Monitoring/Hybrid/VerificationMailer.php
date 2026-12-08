@@ -538,9 +538,10 @@ class VerificationMailer
     {
         $productCodes = $p->identifiers->whereIn('kind', ['oem', 'mpn'])->pluck('value_norm')->map(fn ($v) => (string) $v)->all();
         $listingCodes = $ask->listing ? ItemScope::listingCodes($ask->listing->matched_codes, $ask->listing->match_method, $ask->listing->match_evidence) : [];
+        $hidden = $ask->listing ? ItemScope::hiddenPairs([(int) $ask->listing->id]) : [];
         $item = \App\Models\Monitoring\ProgramItem::query()->where('program_id', $ask->program_id)->where('product_id', $p->id)
             ->where('active', true)->get()
-            ->first(fn ($i) => !$ask->listing || ItemScope::allows(ItemScope::itemCodes($i), $productCodes, $listingCodes));
+            ->first(fn ($i) => !$ask->listing || (!isset($hidden[$ask->listing->id . ':' . $i->id]) && ItemScope::allows(ItemScope::itemCodes($i), $productCodes, $listingCodes)));
         $name = trim((string) ($item?->raw_name ?: $p->name));
 
         $own = $item ? ItemScope::itemCodes($item) : $productCodes;

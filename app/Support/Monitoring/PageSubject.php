@@ -1,0 +1,207 @@
+<?php
+
+namespace App\Support\Monitoring;
+
+use Illuminate\Support\Str;
+
+/**
+ * Предмет страницы поставщика против названия позиции (08.12.2026, решение владельца). Всё сравнивается в латинице
+ * (Str::ascii): одинаково судим заголовок страницы («Вкладыш башмака B22») и её адрес («vkladysh-bashmaka-l80mm-…»).
+ *
+ *  - partOf: страница про ДЕТАЛЬ нашего товара («вкладыш башмака» за «Башмак») или наш товар — деталь, а на странице
+ *    целое «с» ним («башмак с вкладышем» за «Вкладыш»). Только явные детали — белый список; «блок/устройство/панель/
+ *    модуль/плата X» на страницах обычно сам X.
+ *  - closer: страница среди нескольких позиций одного товара (KM652435G16 — вкладыш и башмак в сборе под одним OEM)
+ *    достаётся ближайшей; делим только между по-настоящему разными позициями.
+ */
+final class PageSubject
+{
+    private const PART = '/^(vkladysh|vkladish|vstavk|nakladk|katushk|lyzh|rolik|rotor|stator|korpus|segment|shunt|rychag|kabel|pruzhin|vtulk|shkiv|kryshk|prokladk|schetk|schyotk|shchetk|programmator|shestern|podshipnik|amortizator|uplotnitel|fiksator|kronshteyn|kronshtein|zamok|zamk|klyuch|shayb|shaib|bolt|vint|gayk|gaik|datchik|lamp|predohranitel|predokhranitel|rezistor|kondensator|razyom|razem|razyem)/';
+
+    private const ADJ = '/(yy|iy|oy|aya|yaya|oe|ee|ye|ie|ogo|ego|omu|emu|uyu|yuyu|yh|ih|ym|im|ykh|ikh)$/';
+
+    private const NEUTRAL = '/^(komplekt|kompl|nabor)/';
+
+    /** @return array<int,string> слова текста в латинице, в нижнем регистре */
+    public static function words(string $text): array
+    {
+        $latin = Str::ascii(mb_strtolower($text), 'ru');
+
+        return array_values(array_filter(preg_split('/[^a-z0-9]+/', $latin) ?: [], fn ($w) => $w !== ''));
+    }
+
+    /** Предмет страницы: заголовок, без него — последний осмысленный кусок адреса (слаг). */
+    public static function subjectOf(?string $title, string $url): string
+    {
+        $title = trim((string) $title);
+        if ($title !== '') {
+            return $title;
+        }
+        $path = rawurldecode((string) parse_url($url, PHP_URL_PATH));
+        $parts = array_values(array_filter(explode('/', $path), fn ($p) => $p !== ''));
+        $slug = (string) end($parts);
+        $slug = (string) preg_replace('/\.(html?|php|aspx?)$/i', '', $slug);
+
+        // Слаг без слов («RR3080», «36035») — предмет неизвестен.
+        return preg_match('/\p{L}{4,}/u', $slug) ? str_replace(['-', '_'], ' ', $slug) : '';
+    }
+
+    /** null — не деталь (или не судим); иначе — короткое пояснение. */
+    public static function partOf(string $ourName, string $text): ?string
+    {
+        $ours = self::words($ourName);
+        $page = array_slice(self::words($text), 0, 12);
+        if ($ours === [] || $page === [] || preg_match(self::NEUTRAL, $ours[0])) {
+            return null;
+        }
+        $oi = self::head($ours);
+        if ($oi === null) {
+            return null;
+        }
+        $ourHead = $ours[$oi];
+        $ourHeadStem = self::stem($ourHead);
+        $oursSet = array_flip($ours);
+
+        // Страница про деталь: явная деталь, а за ней (через «для», числа, прилагательные) — наше главное слово в другой форме.
+        foreach (array_slice($page, 0, 6) as $k => $w) {
+            if (!preg_match(self::PART, $w) || isset($oursSet[$w]) || str_starts_with($w, $ourHeadStem) || str_starts_with($ourHead, self::stem($w))) {
+                continue;
+            }
+            foreach (array_slice($page, $k + 1, 3) as $t) {
+                if (preg_match('/\d/', $t) || strlen($t) < 3 || in_array($t, ['dlya', 'dlia'], true) || preg_match(self::ADJ, $t)) {
+                    continue;
+                }
+                if ($t !== $ourHead && str_starts_with($t, $ourHeadStem)) {
+                    return "{$w} {$t}";
+                }
+                break;
+            }
+        }
+        // Наш товар — деталь, а на странице целое «с» ним: «bashmak s vkladyshem» при нашем «vkladysh bashmaka».
+        if (preg_match(self::PART, $ourHead)) {
+            foreach ($page as $k => $w) {
+                if (!in_array($w, ['s', 'so'], true) || !isset($page[$k + 1]) || !str_starts_with($page[$k + 1], $ourHeadStem)) {
+                    continue;
+                }
+                foreach (array_slice($ours, $oi + 1, 3) as $o) {
+                    if (strlen($o) < 4 || preg_match(self::ADJ, $o) || preg_match('/\d/', $o)) {
+                        continue;
+                    }
+                    foreach (array_slice($page, 0, $k) as $p) {
+                        if ($p !== $o && str_starts_with($p, self::stem($o))) {
+                            return "{$p} s {$page[$k + 1]}";
+                        }
+                    }
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Позиции группы (один товар — несколько позиций клиентов), от которых страницу надо скрыть, потому что она ближе к
+     * другой. Делим страницу только между по-настоящему разными позициями: разное главное слово («вкладыш» / «башмак»),
+     * разная сторона (левая / правая) или у каждой свой размер (L=100 / L=150). Одинаковые по сути позиции разных
+     * клиентов («Башмак … комплект 4 шт» и «Башмак … противовеса T=16мм») видят одни и те же страницы.
+     *
+     * @param array<int|string,string> $names id позиции => название
+     * @return array<int|string,int|string> id скрытой позиции => id позиции, которой страница отдана
+     */
+    public static function closer(array $names, string $subject): array
+    {
+        if (count($names) < 2) {
+            return [];
+        }
+        $page = self::words($subject);
+        $f = [];
+        foreach ($names as $id => $name) {
+            $ws = self::words($name);
+            $hi = self::head($ws);
+            $f[$id] = ['head' => $hi !== null ? substr($ws[$hi], 0, 5) : null, 'side' => self::side($ws), 'nums' => self::numbers($ws)];
+        }
+        $differ = function ($a, $b) use ($f): bool {
+            [$x, $y] = [$f[$a], $f[$b]];
+            if ($x['head'] !== null && $y['head'] !== null && $x['head'] !== $y['head']) {
+                return true;
+            }
+            if ($x['side'] !== null && $y['side'] !== null && $x['side'] !== $y['side']) {
+                return true;
+            }
+
+            return array_diff($x['nums'], $y['nums']) !== [] && array_diff($y['nums'], $x['nums']) !== [];
+        };
+        $pageSide = self::side($page);
+        $pageNums = self::numbers($page);
+        $score = [];
+        foreach ($f as $id => $x) {
+            $s = 0;
+            if ($x['head'] !== null) {
+                // Чьё главное слово в предмете страницы раньше — того и страница.
+                foreach (array_slice($page, 0, 8) as $k => $w) {
+                    if (str_starts_with($w, $x['head'])) {
+                        $s += 10 - $k;
+                        break;
+                    }
+                }
+            }
+            if ($x['side'] !== null && $pageSide !== null) {
+                $s += $x['side'] === $pageSide ? 5 : -5;
+            }
+            $s += count(array_intersect($x['nums'], $pageNums));
+            $score[$id] = $s;
+        }
+        arsort($score);
+        $best = array_key_first($score);
+        $hide = [];
+        foreach ($score as $id => $s) {
+            if ($id !== $best && $s < $score[$best] && $differ($best, $id)) {
+                $hide[$id] = $best;
+            }
+        }
+
+        return $hide;
+    }
+
+    private static function side(array $ws): ?string
+    {
+        foreach ($ws as $w) {
+            if (preg_match('/^(prav|right)/', $w)) {
+                return 'r';
+            }
+            if (preg_match('/^(lev|left)/', $w)) {
+                return 'l';
+            }
+        }
+
+        return null;
+    }
+
+    /** @return array<int,string> числа названия (размеры, длины): «L=80», «80мм» → 80 */
+    private static function numbers(array $ws): array
+    {
+        $out = [];
+        foreach ($ws as $w) {
+            if (preg_match('/^[a-z]{0,2}(\d{2,4})(mm|sm|m)?$/', $w, $m)) {
+                $out[$m[1]] = true;
+            }
+        }
+
+        return array_map('strval', array_keys($out));
+    }
+    private static function head(array $ws): ?int
+    {
+        foreach (array_slice($ws, 0, 4, true) as $i => $w) {
+            if (preg_match('/^[a-z]{4,}$/', $w) && !preg_match(self::ADJ, $w) && !preg_match(self::NEUTRAL, $w)) {
+                return $i;
+            }
+        }
+
+        return null;
+    }
+
+    private static function stem(string $w): string
+    {
+        return substr($w, 0, max(4, strlen($w) - 2));
+    }
+}

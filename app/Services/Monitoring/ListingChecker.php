@@ -220,8 +220,12 @@ class ListingChecker
         }
 
         // Контекст для признаков аналога: адрес карточки (разделители → пробелы) + её заголовок.
-        $context = str_replace(['-', '_', '/', '.'], ' ', rawurldecode((string) parse_url($listing->url, PHP_URL_PATH)))
-            . ' ' . (\App\Support\Monitoring\ProductPageDigest::fromHtml($html)['title'] ?? '');
+        $pageTitle = trim((string) (\App\Support\Monitoring\ProductPageDigest::fromHtml($html)['title'] ?? ''));
+        $context = str_replace(['-', '_', '/', '.'], ' ', rawurldecode((string) parse_url($listing->url, PHP_URL_PATH))) . ' ' . $pageTitle;
+        // Заголовок — для «детали, а не товара» и ближайшей позиции (ListingItemAffinity, 08.12.2026); сохранится с проверкой.
+        if ($pageTitle !== '') {
+            $listing->page_title = mb_substr($pageTitle, 0, 500);
+        }
         // Какие коды товара есть на странице: позиции клиента видят только страницы со СВОИМИ кодами
         // (ItemScope — кросс-номера разных вариантов, которые товару добавил другой клиент).
         $matchedCodes = $this->matchedCodes($codes, $window . ' ' . $context . ' ' . (string) ($structured['evidence'] ?? ''));

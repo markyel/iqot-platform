@@ -49,6 +49,31 @@ final class ItemScope
         return $out;
     }
 
+    /**
+     * Страницы, скрытые от позиций (ListingItemAffinity, 08.12.2026): деталь вместо товара или страница ближе к другой
+     * позиции того же товара.
+     *
+     * @param array<int,int> $listingIds
+     * @return array<string,true> "listing_id:program_item_id"
+     */
+    public static function hiddenPairs(array $listingIds): array
+    {
+        $out = [];
+        foreach (array_chunk(array_values(array_unique(array_filter(array_map('intval', $listingIds)))), 2000) as $chunk) {
+            foreach (DB::table('mp_listing_item_hidden')->whereIn('listing_id', $chunk)->get(['listing_id', 'program_item_id']) as $h) {
+                $out[$h->listing_id . ':' . $h->program_item_id] = true;
+            }
+        }
+
+        return $out;
+    }
+
+    /** @return array<int,true> позиции, у которых есть скрытые страницы (свежесть и цены считаем по видимым) */
+    public static function itemsWithHidden(): array
+    {
+        return array_fill_keys(DB::table('mp_listing_item_hidden')->distinct()->pluck('program_item_id')->map(fn ($v) => (int) $v)->all(), true);
+    }
+
     /** @param array<int,string> $itemCodes @param array<int,string> $productCodes */
     public static function isNarrow(array $itemCodes, array $productCodes): bool
     {

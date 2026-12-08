@@ -132,8 +132,16 @@ class RefreshCoverage extends Command
                 pi.price_source = IF(l.last_obs IS NOT NULL, 'site', IF(k.last_kp IS NOT NULL, 'kp', 'none'))
         ");
 
-        // 3b. «Узкие» позиции (товар несёт чужие кросс-номера, ItemScope) — свежесть только по своим
-        //     страницам и КП своей программы.
+        // 3a. Какие страницы видит каждая позиция: деталь вместо товара, страница ближе к другой позиции (08.12.2026).
+        if (config('monitoring.item_affinity', true)) {
+            $aff = (new \App\Services\Monitoring\ListingItemAffinity())->recompute();
+            if ($aff['added'] || $aff['removed']) {
+                $this->line("Скрытые страницы позиций: всего {$aff['hidden']}, +{$aff['added']} −{$aff['removed']}");
+            }
+        }
+
+        // 3b. «Узкие» позиции (товар несёт чужие кросс-номера, ItemScope) и позиции со скрытыми страницами — свежесть
+        //     только по своим видимым страницам и КП своей программы.
         $this->narrowItemsFreshness();
 
         // 4. Покрытие программ.
@@ -151,19 +159,22 @@ class RefreshCoverage extends Command
 
     private function narrowItemsFreshness(): void
     {
-        $items = DB::table('program_items')->where('active', true)->whereNotNull('product_id')->whereNotNull('identity_codes')
+        $items = DB::table('program_items')->where('active', true)->whereNotNull('product_id')
             ->get(['id', 'program_id', 'product_id', 'identity_codes']);
         $productCodes = \App\Support\Monitoring\ItemScope::productCodes($items->pluck('product_id')->all());
-        $narrow = $items->filter(fn ($i) => \App\Support\Monitoring\ItemScope::isNarrow(
+        $withHidden = \App\Support\Monitoring\ItemScope::itemsWithHidden();
+        $narrow = $items->filter(fn ($i) => isset($withHidden[(int) $i->id]) || \App\Support\Monitoring\ItemScope::isNarrow(
             \App\Support\Monitoring\ItemScope::itemCodes($i), $productCodes[(int) $i->product_id] ?? []));
         foreach ($narrow->groupBy('product_id') as $productId => $group) {
             $listings = DB::table('mp_listings')->where('product_id', $productId)->where('bench', false)->where('status', 'active')
                 ->get(['id', 'price', 'observed_at', 'matched_codes', 'match_method', 'match_evidence']);
             $offers = DB::table('mp_kp_offers as k')->leftJoin('mp_asks as a', 'a.id', '=', 'k.ask_id')
                 ->where('k.product_id', $productId)->get(['k.listing_id', 'k.received_at', 'a.program_id']);
+            $hidden = \App\Support\Monitoring\ItemScope::hiddenPairs($listings->pluck('id')->all());
             foreach ($group as $item) {
                 $codes = \App\Support\Monitoring\ItemScope::itemCodes($item);
-                $allowed = $listings->filter(fn ($l) => \App\Support\Monitoring\ItemScope::allows($codes, $productCodes[(int) $productId] ?? [],
+                $allowed = $listings->filter(fn ($l) => !isset($hidden[$l->id . ':' . $item->id])
+                    && \App\Support\Monitoring\ItemScope::allows($codes, $productCodes[(int) $productId] ?? [],
                     \App\Support\Monitoring\ItemScope::listingCodes($l->matched_codes, $l->match_method, $l->match_evidence)));
                 $site = $allowed->whereNotNull('price')->max('observed_at');
                 $allowedIds = $allowed->pluck('id')->flip();

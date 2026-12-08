@@ -91,7 +91,7 @@ class SiteSupplierRfq
                 continue; // цель уже набрана
             }
             $productId = (int) $links[$iid];
-            $sites = $this->siteSuppliers($productId, (string) $it->article, $productCodes[$productId] ?? []);
+            $sites = $this->siteSuppliers($productId, (string) $it->article, $productCodes[$productId] ?? [], (string) $it->name);
             $asked = array_flip(array_map('intval', $emailed[$iid] ?? []));
             $sites = array_filter($sites, fn ($s) => !isset($asked[$s['supplier_id']]));
             if ($sites === []) {
@@ -179,7 +179,7 @@ class SiteSupplierRfq
      * @param array<int,string> $productCodes
      * @return array<int, array{supplier_id:int, listing_id:int, url:string}> supplier_id => страница
      */
-    public function siteSuppliers(int $productId, string $article, array $productCodes): array
+    public function siteSuppliers(int $productId, string $article, array $productCodes, string $itemName = ''): array
     {
         $norm = ArticleNormalizer::normalize($article);
         $itemCodes = $norm !== '' ? [$norm] : [];
@@ -188,7 +188,7 @@ class SiteSupplierRfq
             ->whereNotIn('mp_listings.status', [MpListing::STATUS_MISMATCH, MpListing::STATUS_GONE])
             ->whereNotNull('s.supplier_id')
             ->orderByRaw('mp_listings.price IS NULL, mp_listings.status = ? DESC', [MpListing::STATUS_ACTIVE])
-            ->get(['mp_listings.id', 'mp_listings.url', 'mp_listings.matched_codes', 'mp_listings.match_method', 'mp_listings.match_evidence', 's.supplier_id']);
+            ->get(['mp_listings.id', 'mp_listings.url', 'mp_listings.matched_codes', 'mp_listings.match_method', 'mp_listings.match_evidence', 'mp_listings.page_title', 's.supplier_id']);
         $out = [];
         foreach ($rows as $l) {
             $sid = (int) $l->supplier_id;
@@ -197,6 +197,11 @@ class SiteSupplierRfq
             }
             $listingCodes = ItemScope::listingCodes($l->matched_codes, $l->match_method, $l->match_evidence);
             if (!ItemScope::allows($itemCodes, $productCodes, $listingCodes)) {
+                continue;
+            }
+            // Страница про деталь позиции заявки или наоборот («вкладыш башмака» при заявке на башмак, 08.12.2026).
+            if ($itemName !== '' && \App\Support\Monitoring\PageSubject::partOf($itemName,
+                \App\Support\Monitoring\PageSubject::subjectOf($l->page_title, (string) $l->url)) !== null) {
                 continue;
             }
             $out[$sid] = ['supplier_id' => $sid, 'listing_id' => (int) $l->id, 'url' => (string) $l->url];

@@ -440,6 +440,7 @@ class MonitoringProgramController extends Controller
                 // Служебное (вырезается в priceItem): коды товара на странице — фильтр ItemScope.
                 '_codes' => \App\Support\Monitoring\ItemScope::listingCodes($l->matched_codes, $l->match_method, $l->match_evidence),
                 '_outlier' => isset($outlierIds[$l->id]),
+                '_lid' => (int) $l->id,
             ];
             if ($withHistory) {
                 $row['history'] = ($history[$l->id] ?? collect())->map(fn ($o) => [
@@ -496,7 +497,12 @@ class MonitoringProgramController extends Controller
         $productCodes = $this->productCodes[(int) $i->product_id] ?? [];
         $narrow = \App\Support\Monitoring\ItemScope::isNarrow($itemCodes, $productCodes);
 
-        $visible = collect($sources)->filter(function ($s) use ($i, $itemCodes, $productCodes, $narrow) {
+        // Страницы, скрытые от позиции: деталь вместо товара / ближе к другой позиции того же товара (08.12.2026).
+        $hidden = \App\Support\Monitoring\ItemScope::hiddenPairs(collect($sources)->pluck('_lid')->filter()->all());
+        $visible = collect($sources)->filter(function ($s) use ($i, $itemCodes, $productCodes, $narrow, $hidden) {
+            if (!empty($s['_lid']) && isset($hidden[$s['_lid'] . ':' . $i->id])) {
+                return false;
+            }
             if (!$narrow) {
                 return true;
             }
@@ -515,7 +521,7 @@ class MonitoringProgramController extends Controller
         }
 
         return collect($visible)
-            ->map(fn ($s) => \Illuminate\Support\Arr::except($s, ['_codes', '_program', '_outlier']))->values();
+            ->map(fn ($s) => \Illuminate\Support\Arr::except($s, ['_codes', '_program', '_outlier', '_lid']))->values();
     }
 
     /** Домен поставщика из КП: сайт, иначе домен почты (кроме бесплатной почты). */

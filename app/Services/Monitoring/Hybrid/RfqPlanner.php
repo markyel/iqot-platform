@@ -169,6 +169,11 @@ class RfqPlanner
             ->get(['l.id', 'l.product_id', 'l.site_id', 'l.price', 'l.price_kind', 'l.matched_codes', 'l.match_method', 'l.match_evidence',
                 's.supplier_id', 's.domain', 's.consecutive_mismatch', 's.blocked_reason', 's.blocked_until'])->groupBy('product_id');
         $outcomes = SiteTrust::lastOutcomes($listings->flatten(1)->pluck('id')->all());
+        // Скрытые от позиций страницы (деталь / ближе к другой позиции, 08.12.2026): товару программы страница годится,
+        // если видна хоть одной её позиции.
+        $hidden = ItemScope::hiddenPairs($listings->flatten(1)->pluck('id')->all());
+        $itemIdsByProduct = DB::table('program_items')->where('program_id', $program->id)->where('active', true)->whereIn('product_id', $ids)
+            ->get(['id', 'product_id'])->groupBy('product_id')->map(fn ($g) => $g->pluck('id')->map(fn ($v) => (int) $v)->all());
         $offers = DB::table('mp_kp_offers as k')->leftJoin('mp_asks as a', 'a.id', '=', 'k.ask_id')->whereIn('k.product_id', $ids)
             ->where('k.received_at', '>', now()->subDays($refresh))->get(['k.product_id', 'k.supplier_id', 'k.listing_id', 'a.program_id'])->groupBy('product_id');
         // Запросы по товарам в окне свежести — ВСЕХ программ (25.11.2026, решение владельца: товар общий, вторая программа
@@ -185,7 +190,9 @@ class RfqPlanner
         $candidateIds = [];
         foreach ($products as $p) {
             $stats['positions']++;
-            $allowed = ($listings[$p->id] ?? collect())->filter(fn ($l) => ItemScope::allows(ItemScope::itemCodes($p), $productCodes[(int) $p->id] ?? [],
+            $pItems = $itemIdsByProduct[$p->id] ?? [];
+            $allowed = ($listings[$p->id] ?? collect())->filter(fn ($l) => ($pItems === [] || collect($pItems)->contains(fn ($iid) => !isset($hidden[$l->id . ':' . $iid])))
+                && ItemScope::allows(ItemScope::itemCodes($p), $productCodes[(int) $p->id] ?? [],
                 ItemScope::listingCodes($l->matched_codes, $l->match_method, $l->match_evidence)));
             $allowedIds = $allowed->pluck('id')->flip();
             $narrow = ItemScope::isNarrow(ItemScope::itemCodes($p), $productCodes[(int) $p->id] ?? []);
