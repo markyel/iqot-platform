@@ -123,6 +123,11 @@ class ListingIdentityVerifier
             if (($miss = KeyAttributes::missingModel($attrs, $llmEvidence . ' ' . $context)) !== null) {
                 return $this->reject('attr_missing', $miss);
             }
+            // Без артикула судим и состав: «… в комплекте с замком и ответной частью» за голую отводку Varidor 30
+            // (M003712, 08.12.2026) — другой товар.
+            if (($kit = \App\Support\Monitoring\PageSubject::kitMissing((string) $product->name, $pageText)) !== null) {
+                return $this->reject('kit_missing', $kit);
+            }
 
             return $this->accept('llm_verified', 0.80, $llmEvidence);
         }

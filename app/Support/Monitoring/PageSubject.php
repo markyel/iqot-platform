@@ -254,6 +254,85 @@ final class PageSubject
         return null;
     }
 
+    /**
+     * Состав, заявленный в названии позиции: «Отводка ПД Varidor 30 … в комплекте c замком и ответной частью» →
+     * [«замком», «ответной частью»] (M003712, 08.12.2026, решение владельца). Только явные маркеры комплектации
+     * («в комплекте с», «в сборе с», «комплект с», «с … в комплекте»): «с подсветкой» — свойство, а не состав.
+     *
+     * @return array<int,string>
+     */
+    public static function kitParts(string $ourName): array
+    {
+        $n = mb_strtolower($ourName);
+        $tails = [];
+        if (preg_match_all('/(?:в\s+(?:комплекте|сборе)(?:\s+поставки)?|комплектом?)\s+[сc][оo]?\s+([^()\[\];]+)/u', $n, $m)) {
+            $tails = $m[1];
+        }
+        if (preg_match_all('/(?:^|\s)[сc][оo]?\s+([^()\[\];,]+?)\s+в\s+комплекте/u', $n, $m)) {
+            $tails = array_merge($tails, $m[1]);
+        }
+        $out = [];
+        foreach ($tails as $tail) {
+            $tail = preg_split('/\s(?:для|на|под|к|от|по)\s|\s[-–—]\s/u', $tail)[0];
+            foreach (preg_split('/,|\s(?:и|или)\s|\+|\//u', $tail) ?: [] as $part) {
+                $part = trim($part, " \t.");
+                if (self::kitWords($part) !== []) {
+                    $out[] = $part;
+                }
+            }
+        }
+
+        return array_values(array_unique($out));
+    }
+
+    /**
+     * Сопоставление без артикула: всё, что название позиции перечисляет в комплекте, должно быть на странице. Отводка
+     * Varidor 30 без замка и ответной части — другой товар, хоть название и похоже.
+     *
+     * @return string|null первая часть комплекта, которой на странице нет
+     */
+    public static function kitMissing(string $ourName, string $pageText): ?string
+    {
+        $parts = self::kitParts($ourName);
+        if ($parts === []) {
+            return null;
+        }
+        $page = [];
+        foreach (self::words($pageText) as $w) {
+            if (strlen($w) >= 4) {
+                $page[self::skeleton($w)] = true;
+            }
+        }
+        foreach ($parts as $part) {
+            foreach (self::kitWords($part) as $w) {
+                if (!isset($page[self::skeleton($w)])) {
+                    return $part;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /** @return array<int,string> значимые русские слова части комплекта (в латинице) */
+    private static function kitWords(string $part): array
+    {
+        $out = [];
+        foreach (self::flagged($part) as [$w, $cyr]) {
+            if ($cyr && strlen($w) >= 4 && !preg_match(self::NEUTRAL, $w) && !preg_match('/^(sbor|postav|sht)/', $w)) {
+                $out[] = $w;
+            }
+        }
+
+        return $out;
+    }
+
+    /** Первая буква и две следующие согласные: «замком» и «замок», «частью» и «часть» сходятся. */
+    private static function skeleton(string $w): string
+    {
+        return substr($w[0] . preg_replace('/[aeiouy]/', '', substr($w, 1)), 0, 3);
+    }
+
     /** @return array<int,string> основы слов (5 букв) для сравнения названий */
     private static function stems(array $ws): array
     {
