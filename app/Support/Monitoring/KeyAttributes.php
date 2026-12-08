@@ -231,6 +231,39 @@ final class KeyAttributes
         return false;
     }
 
+    /** Марки лифтов (латиницей, Str::ascii). */
+    private const LIFT_BRANDS = '/\b(otis|kone|schindler|shindler|thyssen\w*|tissen\w*|kleemann?|mitsubishi|mitsubisi|hyundai|hyunday|orona|sigma|lg|blt|xizi|sjec|canny|fujitec|toshiba|hitachi|schlz|shchlz|shlz|mlz|mogilev\w*|kmz|karachar\w*)\b/';
+
+    /** Производители узлов (двери, приводы, замки, посты), чьи детали стоят на лифтах разных марок. */
+    private const PART_MAKERS = '/\b(fermator|henri|peignen|wittur|vittur|selcom|selkom|sematic|sematik|schaefer|shefer|dictator|macpuarsa|aybey|arkel|genemek|eshine|monarch|kollmorgen|heidenhain|ziehl|dmc|prisma|tecnolama|wecan)\b/';
+
+    /**
+     * Наш бренд — производитель узла, на странице — марка лифта: не противоречие. Fermator ставится на Schindler, и
+     * сайты пишут то производителя двери, то марку лифта (M003712, 08.12.2026, решение владельца). Обратное (нам нужна
+     * деталь Otis, на странице Fermator/BLT — M02384), две марки лифтов или два производителя — расхождение.
+     */
+    public static function compatibleBrands(array $attrs, string $key, string $pageValue): bool
+    {
+        $k = mb_strtolower(trim($key));
+        $lat = fn (string $s): string => \Illuminate\Support\Str::ascii(mb_strtolower($s), 'ru');
+        $page = $lat($pageValue);
+        foreach ($attrs as $a) {
+            if (mb_strtolower((string) ($a['key'] ?? '')) !== $k || ($a['kind'] ?? '') !== 'brand') {
+                continue;
+            }
+            $ours = $lat((string) ($a['value'] ?? '') . ' ' . implode(' ', (array) ($a['match'] ?? [])));
+            $ourMaker = (bool) preg_match(self::PART_MAKERS, $ours);
+            $ourLift = (bool) preg_match(self::LIFT_BRANDS, $ours);
+            $pageMaker = (bool) preg_match(self::PART_MAKERS, $page);
+            $pageLift = (bool) preg_match(self::LIFT_BRANDS, $page);
+            if ($ourMaker && !$ourLift && $pageLift && !$pageMaker) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     public static function sameValue(array $attrs, string $key, string $pageValue): bool
     {
         $k = mb_strtolower(trim($key));
