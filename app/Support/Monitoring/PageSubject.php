@@ -22,12 +22,34 @@ final class PageSubject
 
     private const NEUTRAL = '/^(komplekt|kompl|nabor)/';
 
+    /** Бренды и заводы по-русски («Отис», «ЩЛЗ») — не главное слово названия. */
+    private const BRAND = '/^(otis|kone|shindler|schindler|tissen|tissenkrupp|kleeman|sigma|fermator|mitsubisi|hyunday|hyundai|orona|vittur|liftmash|mogilevliftmash|schlz|shlz|mlz|kmz|karachar|evrolift|sodimas|siemens|simens)/';
+
     /** @return array<int,string> слова текста в латинице, в нижнем регистре */
     public static function words(string $text): array
     {
         $latin = Str::ascii(mb_strtolower($text), 'ru');
 
         return array_values(array_filter(preg_split('/[^a-z0-9]+/', $latin) ?: [], fn ($w) => $w !== ''));
+    }
+
+    /** @return array<int,array{0:string,1:bool}> слова в латинице + «слово было русским» */
+    public static function flagged(string $text): array
+    {
+        $out = [];
+        foreach (preg_split('/[^\p{L}\p{N}]+/u', mb_strtolower($text)) ?: [] as $piece) {
+            if ($piece === '') {
+                continue;
+            }
+            $cyr = (bool) preg_match('/\p{Cyrillic}/u', $piece);
+            foreach (preg_split('/[^a-z0-9]+/', Str::ascii($piece, 'ru')) ?: [] as $w) {
+                if ($w !== '') {
+                    $out[] = [$w, $cyr];
+                }
+            }
+        }
+
+        return $out;
     }
 
     /** Предмет страницы: заголовок, без него — последний осмысленный кусок адреса (слаг). */
@@ -49,12 +71,13 @@ final class PageSubject
     /** null — не деталь (или не судим); иначе — короткое пояснение. */
     public static function partOf(string $ourName, string $text): ?string
     {
-        $ours = self::words($ourName);
+        $oursF = self::flagged($ourName);
+        $ours = array_column($oursF, 0);
         $page = array_slice(self::words($text), 0, 12);
         if ($ours === [] || $page === [] || preg_match(self::NEUTRAL, $ours[0])) {
             return null;
         }
-        $oi = self::head($ours);
+        $oi = self::head($oursF);
         if ($oi === null) {
             return null;
         }
@@ -116,13 +139,17 @@ final class PageSubject
         $page = self::words($subject);
         $f = [];
         foreach ($names as $id => $name) {
-            $ws = self::words($name);
-            $hi = self::head($ws);
-            $f[$id] = ['head' => $hi !== null ? substr($ws[$hi], 0, 5) : null, 'side' => self::side($ws), 'nums' => self::numbers($ws)];
+            $wf = self::flagged($name);
+            $ws = array_column($wf, 0);
+            $hi = self::head($wf);
+            $f[$id] = ['head' => $hi !== null ? substr($ws[$hi], 0, 5) : null, 'side' => self::side($ws), 'nums' => self::numbers($ws),
+                'stems' => self::stems($ws)];
         }
-        $differ = function ($a, $b) use ($f): bool {
+        // По-настоящему разные: одна — деталь другой (вкладыш / башмак в сборе), разные стороны, у каждой свой размер.
+        // Разные главные слова сами по себе — нет: «LOP2 (ПКВ) … панель» и «LOP 2 кнопки … панель» — одно изделие.
+        $differ = function ($a, $b) use ($f, $names): bool {
             [$x, $y] = [$f[$a], $f[$b]];
-            if ($x['head'] !== null && $y['head'] !== null && $x['head'] !== $y['head']) {
+            if (self::partOf((string) $names[$a], (string) $names[$b]) !== null || self::partOf((string) $names[$b], (string) $names[$a]) !== null) {
                 return true;
             }
             if ($x['side'] !== null && $y['side'] !== null && $x['side'] !== $y['side']) {
@@ -133,16 +160,31 @@ final class PageSubject
         };
         $pageSide = self::side($page);
         $pageNums = self::numbers($page);
+        $pageStems = array_flip(self::stems($page));
+        // Чьё главное слово в предмете страницы стоит раньше: +3, у прочих найденное — +1.
+        $headPos = [];
+        foreach ($f as $id => $x) {
+            foreach (array_slice($page, 0, 8) as $k => $w) {
+                if ($x['head'] !== null && str_starts_with($w, $x['head'])) {
+                    $headPos[$id] = $k;
+                    break;
+                }
+            }
+        }
+        $firstHead = $headPos !== [] ? min($headPos) : null;
         $score = [];
         foreach ($f as $id => $x) {
-            $s = 0;
-            if ($x['head'] !== null) {
-                // Чьё главное слово в предмете страницы раньше — того и страница.
-                foreach (array_slice($page, 0, 8) as $k => $w) {
-                    if (str_starts_with($w, $x['head'])) {
-                        $s += 10 - $k;
-                        break;
-                    }
+            $s = isset($headPos[$id]) ? ($headPos[$id] === $firstHead ? 3 : 1) : 0;
+            // Отличительные слова позиции (нет у остальных), найденные на странице: «войлочный», «в сборе».
+            $others = [];
+            foreach ($f as $oid => $y) {
+                if ($oid !== $id) {
+                    $others += array_flip($y['stems']);
+                }
+            }
+            foreach ($x['stems'] as $st) {
+                if (!isset($others[$st]) && isset($pageStems[$st])) {
+                    $s++;
                 }
             }
             if ($x['side'] !== null && $pageSide !== null) {
@@ -155,7 +197,8 @@ final class PageSubject
         $best = array_key_first($score);
         $hide = [];
         foreach ($score as $id => $s) {
-            if ($id !== $best && $s < $score[$best] && $differ($best, $id)) {
+            // Разные позиции — ближайшей; похожие — только если страница заметно ближе к одной (на 2 балла).
+            if ($id !== $best && $s < $score[$best] && ($differ($best, $id) || $score[$best] - $s >= 2)) {
                 $hide[$id] = $best;
             }
         }
@@ -182,22 +225,43 @@ final class PageSubject
     {
         $out = [];
         foreach ($ws as $w) {
-            if (preg_match('/^[a-z]{0,2}(\d{2,4})(mm|sm|m)?$/', $w, $m)) {
-                $out[$m[1]] = true;
+            // «50x14x13mm», «50kh14kh13mm» — несколько размеров в одном слове.
+            foreach (preg_split('/(?<=\d)(?:x|kh)(?=\d)/', $w) ?: [] as $piece) {
+                if (preg_match('/^[a-z]{0,2}(\d{2,4})(mm|sm|m)?$/', $piece, $m)) {
+                    $out[$m[1]] = true;
+                }
             }
         }
 
         return array_map('strval', array_keys($out));
     }
-    private static function head(array $ws): ?int
+    /** @param array<int,array{0:string,1:bool}> $wf слова с пометкой «русское» — главное слово только русское */
+    private static function head(array $wf): ?int
     {
-        foreach (array_slice($ws, 0, 4, true) as $i => $w) {
-            if (preg_match('/^[a-z]{4,}$/', $w) && !preg_match(self::ADJ, $w) && !preg_match(self::NEUTRAL, $w)) {
+        foreach (array_slice($wf, 0, 6, true) as $i => [$w, $cyr]) {
+            // После предлога — не главное слово («в сборе», «с вкладышем», «для привода»).
+            if ($i > 0 && in_array($wf[$i - 1][0], ['v', 'vo', 's', 'so', 'na', 'dlya', 'bez', 'iz', 'po', 'pod', 'k', 'ot'], true)) {
+                continue;
+            }
+            if ($cyr && preg_match('/^[a-z]{4,}$/', $w) && !preg_match(self::ADJ, $w) && !preg_match(self::NEUTRAL, $w) && !preg_match(self::BRAND, $w)) {
                 return $i;
             }
         }
 
         return null;
+    }
+
+    /** @return array<int,string> основы слов (5 букв) для сравнения названий */
+    private static function stems(array $ws): array
+    {
+        $out = [];
+        foreach ($ws as $w) {
+            if (preg_match('/^[a-z]{3,}$/', $w) && !preg_match(self::NEUTRAL, $w) && !in_array($w, ['dlya', 'dlia', 'tip', 'type', 'otis', 'kone', 'schindler'], true)) {
+                $out[substr($w, 0, 5)] = true;
+            }
+        }
+
+        return array_keys($out);
     }
 
     private static function stem(string $w): string

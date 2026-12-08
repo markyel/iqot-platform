@@ -51,6 +51,13 @@ class PageSubjectTest extends TestCase
         $lengths = [1 => 'Вкладыш башмака L=100 BFK16', 2 => 'Вкладыш башмака L=150 BFK16'];
         $this->assertSame([2 => 1], S::closer($lengths, 'vkladysh bashmaka l 100mm bfk16 schindler'));
 
+        // Бренд по-русски — не главное слово: одинаковые LOP2 не делим.
+        $lop = [1 => 'LOP2 (ПКВ) Отис в сборе панель шлифованная 2 кнопки шлифованные красные', 2 => 'LOP 2 кнопки Отис в сборе  панель шлифованная, кнопка шлифованная, красная'];
+        $this->assertSame([], S::closer($lop, 'post vyzyvnoy lop 2 faa23500ad otis'));
+        // Размеры через «x» и отличительные слова: войлочный ползун 50x14x13, а не комплект башмаков.
+        $felt = [1 => 'Комплект башмаков (4шт) F02085Z545 Otis', 2 => 'Войлочный ползун ДК/ДШ (башмак) EUROPA/OTIS 2000, 50x14x13мм вырезы шириной 1,8мм'];
+        $this->assertSame([1 => 2], S::closer($felt, 'bashmak dk dsh voylochnyy 50kh14kh13mm otis faa470e1'));
+
         // Одно изделие у разных клиентов — страницы не делим.
         $same = [105 => self::SHOE, 2075 => 'Башмак в сборе со вкладышем противовеса T=16мм L=80мм Kone'];
         $this->assertSame([], S::closer($same, 'bashmak protivovesa v sbore s vkladishem km652435g16 kone'));
