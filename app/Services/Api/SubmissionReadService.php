@@ -109,7 +109,8 @@ class SubmissionReadService
         foreach ($reportsItems as $ri) {
             $offers = ($offersByItem->get($ri->id) ?? collect())
                 ->filter(fn (ExternalOffer $o) => in_array($o->status, ['received', 'processed'], true))
-                ->sortBy('price_per_unit')
+                // По сумме к оплате (упаковка / мин. партия), не по цене за штуку — решение владельца 09.12.2026.
+                ->sortBy(fn (ExternalOffer $o) => \App\Support\OfferOrder::payable((float) $o->price_per_unit, (float) $o->total_price, (float) $ri->quantity) ?? PHP_FLOAT_MAX)
                 ->values();
             if ($offers->count() >= self::REPORT_MIN_OFFERS) {
                 $anyReady = true;

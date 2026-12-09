@@ -117,7 +117,7 @@ class ApiSubmissionController extends Controller
             'items.offers' => fn ($q) => $q
                 ->whereIn('status', ['received', 'processed'])
                 ->whereNotNull('price_per_unit')
-                ->orderByRaw('CASE WHEN currency = "RUB" THEN price_per_unit ELSE price_per_unit * 100 END')
+                ->orderByRaw(\App\Support\OfferOrder::sql())
                 ->orderBy('price_per_unit', 'asc'),
             'items.offers.supplier',
             'clientOrganization',
