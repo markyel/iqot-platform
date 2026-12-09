@@ -770,7 +770,7 @@ return new class extends Migration
   ],
   43 => [
     'id' => NULL,
-    'slug' => 'breakers',
+    'slug' => 'circuit-breakers',
     'group' => 'U2',
     'name' => 'Автоматические выключатели и УЗО',
     'description' => 'автоматы, УЗО, дифавтоматы, предохранители',
@@ -1005,7 +1005,7 @@ return new class extends Migration
   ],
   62 => [
     'id' => NULL,
-    'slug' => 'gearboxes',
+    'slug' => 'industrial-gearboxes',
     'group' => 'U5',
     'name' => 'Редукторы общепромышленные',
     'description' => 'редукторы, мотор-редукторы общепромышленные',
@@ -1153,7 +1153,7 @@ return new class extends Migration
   ],
   74 => [
     'id' => NULL,
-    'slug' => 'doors',
+    'slug' => 'building-doors',
     'group' => 'U9',
     'name' => 'Автоматические двери, ворота, шлагбаумы',
     'description' => 'приводы и комплектующие автоматических дверей, ворот, шлагбаумов (не лифтовые)',
@@ -1738,7 +1738,10 @@ return new class extends Migration
                 $n++;
                 $parent = $groupId[$l['group']];
                 $row = $l['id'] ? $db->table('product_types')->where('id', $l['id'])->first()
-                    : $db->table('product_types')->where('slug', $l['slug'])->first();
+                    // Только среди конечных типов и не из существующих номеров: на проде 09.12.2026 slug «doors» нового
+                    // типа совпал со slug лифтовой группы дверей и затёр её (а «breakers», «gearboxes» — типы 1003, 402).
+                    : $db->table('product_types')->where('slug', $l['slug'])->where('is_leaf', 1)
+                        ->whereNotIn('id', array_filter(array_column(self::LEAVES, 'id')))->first();
                 $fields = ['name' => $l['name'], 'parent_id' => $parent, 'description' => $l['description'], 'is_leaf' => 1,
                     'is_active' => 1, 'status' => 'active', 'updated_at' => $now];
                 if ($row) {
