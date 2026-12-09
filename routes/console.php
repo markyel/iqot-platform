@@ -281,6 +281,11 @@ Schedule::command('monitoring:dispatch-checks')
 Schedule::command('monitoring:dispatch-discovery')
     ->everyTenMinutes()
     ->withoutOverlapping();
+// Еженедельный обзор таксономии (09.12.2026): кандидаты и сигналы за 30 дней → предложения; разбирает владелец.
+Schedule::command('taxonomy:review')
+    ->weeklyOn(1, '06:00')
+    ->timezone('Europe/Moscow')
+    ->withoutOverlapping();
 // Отметки заказчиков (08.12.2026): итоги строгих перепроверок отмеченных страниц.
 Schedule::command('monitoring:feedback resolve')
     ->everyTenMinutes()

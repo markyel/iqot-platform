@@ -6,6 +6,7 @@ use App\Models\Api\ClientCategory;
 use App\Models\Api\ClientCategoryCandidate;
 use App\Models\ApplicationDomain;
 use App\Models\ProductType;
+use App\Services\Requests\ItemClassifier;
 use Illuminate\Support\Facades\Log;
 
 /**
@@ -182,19 +183,15 @@ class ClientCategoryClassifierService
     }
 
     /**
-     * Full AI-проход по позиции (§4.3).
+     * Full AI-проход по позиции (§4.3) — общий ItemClassifier (09.12.2026: вся таксономия с группами, правило области —
+     * отрасль со своими поставщиками, оценка «точно / приблизительно / никуда» и предложение недостающего типа/области).
      *
-     * Pipeline:
-     *   1. Prefilter product_types в reports: SQL по name/slug/keywords + токенам
-     *      из имени/бренда/артикула позиции. Возвращаем до 50 кандидатов.
-     *   2. Загружаем активные domains (их немного, ~100).
-     *   3. AI (gpt-4o) выбирает product_type_id + domain_id + confidence.
-     *   4. Hallucination guard: если id не из предложенного списка → null/red.
-     *   5. Если confidence >= 0.75 и есть client_category — создаём ai_suggested
-     *      candidate, чтобы следующие submission'ы шли через mini_classifier.
+     *   - Пороги доверия прежние: ≥0.95 green, ≥0.90 yellow, ниже red; тип лёг не точно — не выше yellow, никуда — red.
+     *   - ai_suggested candidate для client_category — только при точном попадании и confidence ≥0.75: приблизительный
+     *     тип за категорией клиента не закрепляем.
+     *   - Предложение недостающего типа/области — в '_taxonomy' (пишет вызывающий: у него номер позиции).
      *
-     * Если AI не сконфигурирован или упал — возвращаем raw-fallback
-     * (product_type=null, trust=red, needs_review=1 — на модерацию).
+     * Если AI не сконфигурирован или упал — raw-fallback (product_type=null, trust=red, needs_review=1 — на модерацию).
      */
     private function fullAiClassify(array $item, ?int $clientCategoryId): array
     {
@@ -203,101 +200,40 @@ class ClientCategoryClassifierService
         }
 
         try {
-            $productTypes = $this->prefilterProductTypes($item);
-            $prefilterEmpty = $productTypes->isEmpty();
-            if ($prefilterEmpty) {
-                // Не нашли по токенам — всё равно зовём AI, передаём полный список
-                // активных листьев. Их ~200, для промпта нормально. AI либо выберет
-                // что-то осмысленное, либо хотя бы проставит domain.
-                $productTypes = ProductType::query()
-                    ->where('is_active', 1)
-                    ->where('status', 'active')
-                    ->where('is_leaf', 1)
-                    ->orderBy('name')
-                    ->limit(250)
-                    ->get(['id', 'slug', 'name', 'keywords']);
-
-                if ($productTypes->isEmpty()) {
-                    // В таксономии вообще ничего нет — совсем крайний случай.
-                    return $this->rawFallback('no_candidates_prefilter');
-                }
-            }
-
-            $domains = ApplicationDomain::query()
-                ->where('is_active', 1)
-                ->where('status', 'active')
-                ->orderBy('name')
-                ->get(['id', 'slug', 'name']);
-
             $category = $clientCategoryId ? ClientCategory::query()->find($clientCategoryId) : null;
-
-            $result = $this->callFullAi($item, $category, $productTypes, $domains);
-
-            // Hallucination guard: AI должен вернуть id из предложенного списка.
-            $allowedPtIds = $productTypes->pluck('id')->all();
-            $allowedDomainIds = array_merge([null, 0], $domains->pluck('id')->all());
-
-            $ptId = $result['product_type_id'] ?? null;
-            $domainId = $result['domain_id'] ?? null;
-            $confidence = (float) ($result['confidence'] ?? 0);
-
-            if (!in_array($ptId, $allowedPtIds, true)) {
-                $ptId = null;
-                $confidence = 0;
+            $res = (new ItemClassifier($this->ai))->classify([0 => [
+                'name' => (string) ($item['name'] ?? ''),
+                'brand' => $item['brand'] ?? null,
+                'article' => $item['article'] ?? null,
+                'category' => $category ? ($category->full_path ?: $category->leaf_name) : null,
+                'description' => $item['description'] ?? null,
+            ]])[0] ?? null;
+            if ($res === null) {
+                return $this->rawFallback('ai_no_answer');
             }
-            if ($domainId !== null && !in_array((int) $domainId, $allowedDomainIds, true)) {
-                $domainId = null;
-            }
+            $taxonomy = array_intersect_key($res, array_flip(['fit', 'suggest_type', 'suggest_group', 'suggest_domain', 'product_type_id', 'domain_id', 'type_confidence']));
+            $ptId = $res['product_type_id'];
+            $domainId = $res['domain_id'];
+            $confidence = (float) ($res['type_confidence'] ?? 0);
+            $fit = (string) ($res['fit'] ?? 'exact');
 
             if ($ptId === null) {
-                // Даже если product_type не удалось определить, domain может быть
-                // полезен — сохраняем его и отправляем позицию на ручную модерацию.
-                if ($domainId !== null) {
-                    Log::info('ClientCategoryClassifier: domain-only fallback', [
-                        'item_name' => $item['name'] ?? null,
-                        'domain_id' => $domainId,
-                        'prefilter_empty' => $prefilterEmpty,
-                    ]);
-                    return [
-                        'product_type_id' => null,
-                        'domain_id' => (int) $domainId,
-                        'type_confidence' => 0.0,
-                        'domain_confidence' => $confidence > 0 ? $confidence : null,
-                        'classification_source' => 'full_ai',
-                        'needs_review' => true,
-                        'trust_level' => 'red',
-                        '_fallback_reason' => 'pt_null_domain_only',
-                    ];
-                }
-                return $this->rawFallback('ai_no_valid_match');
+                // Типа нет даже запасного («Разное» выключено) — домен всё равно полезен, позиция на модерацию.
+                return ['product_type_id' => null, 'domain_id' => $domainId, 'type_confidence' => 0.0,
+                    'domain_confidence' => $domainId !== null ? ($res['domain_confidence'] ?? null) : null,
+                    'classification_source' => 'full_ai', 'needs_review' => true, 'trust_level' => 'red',
+                    '_fallback_reason' => 'pt_null', '_taxonomy' => $taxonomy];
             }
 
-            // Trust-level политика для full_ai:
-            //   ≥ 0.95 → green (AI очень уверен → можно сразу в работу при
-            //            включённом auto_approve_green у клиента);
-            //   ≥ 0.90 → yellow (уверен, но нужен ручной review);
-            //   < 0.90 → red.
-            // Порог 0.95 — намеренно высокий: full_ai без истории в mini-классификаторе
-            // не получит green при колебаниях между кандидатами. Если порог окажется
-            // жёстким, его легко понизить/вынести в конфиг.
-            if ($confidence >= 0.95) {
-                $trust = 'green';
-            } elseif ($confidence >= 0.9) {
-                $trust = 'yellow';
-            } else {
+            $trust = $confidence >= 0.95 ? 'green' : ($confidence >= 0.9 ? 'yellow' : 'red');
+            if ($fit === 'none') {
                 $trust = 'red';
+            } elseif ($fit === 'approximate' && $trust === 'green') {
+                $trust = 'yellow';
             }
-            $needsReview = $trust !== 'green';
 
-            // §4.1 п.4: если confidence приемлемый — создаём ai_suggested candidate
-            // для этой client_category, чтобы ускорить будущие submissions.
-            if ($clientCategoryId !== null && $confidence >= 0.75) {
-                $this->createAiSuggestedCandidate(
-                    $clientCategoryId,
-                    (int) $ptId,
-                    $domainId !== null ? (int) $domainId : null,
-                    $confidence
-                );
+            if ($clientCategoryId !== null && $fit === 'exact' && $confidence >= 0.75) {
+                $this->createAiSuggestedCandidate($clientCategoryId, (int) $ptId, $domainId !== null ? (int) $domainId : null, $confidence);
             }
 
             return [
@@ -306,8 +242,9 @@ class ClientCategoryClassifierService
                 'type_confidence' => $confidence,
                 'domain_confidence' => $domainId !== null ? $confidence : null,
                 'classification_source' => 'full_ai',
-                'needs_review' => $needsReview,
+                'needs_review' => $trust !== 'green',
                 'trust_level' => $trust,
+                '_taxonomy' => $taxonomy,
             ];
         } catch (\Throwable $e) {
             Log::warning('ClientCategoryClassifier: full AI failed', [
@@ -316,117 +253,6 @@ class ClientCategoryClassifierService
             ]);
             return $this->rawFallback('ai_exception');
         }
-    }
-
-    /**
-     * Prefilter: SQL-поиск product_types по токенам из позиции.
-     *
-     * @return \Illuminate\Support\Collection<int, \App\Models\ProductType>
-     */
-    private function prefilterProductTypes(array $item): \Illuminate\Support\Collection
-    {
-        $terms = $this->extractSearchTerms($item);
-        if (empty($terms)) {
-            // Нет полезных токенов — возвращаем пустой набор (модератор получит позицию как есть).
-            return collect();
-        }
-
-        $query = ProductType::query()
-            ->where('is_active', 1)
-            ->where('status', 'active')
-            ->where('is_leaf', 1);
-
-        $query->where(function ($q) use ($terms) {
-            foreach ($terms as $t) {
-                $like = '%' . $t . '%';
-                $q->orWhere('name', 'LIKE', $like)
-                    ->orWhere('slug', 'LIKE', $like)
-                    ->orWhereRaw(
-                        "JSON_SEARCH(LOWER(CAST(keywords AS CHAR)), 'one', ?) IS NOT NULL",
-                        ['%' . mb_strtolower($t) . '%']
-                    );
-            }
-        });
-
-        return $query->limit(50)->get(['id', 'slug', 'name', 'keywords']);
-    }
-
-    /**
-     * Извлечение токенов из name/article/brand. Фильтруем слишком короткие и служебные.
-     *
-     * @return array<string>
-     */
-    private function extractSearchTerms(array $item): array
-    {
-        $raw = trim(
-            (string) ($item['name'] ?? '') . ' ' .
-            (string) ($item['brand'] ?? '') . ' ' .
-            (string) ($item['article'] ?? '')
-        );
-        if ($raw === '') {
-            return [];
-        }
-        // Разбиваем по non-letter-digit символам.
-        $tokens = preg_split('/[^\p{L}\p{N}]+/u', $raw) ?: [];
-        $clean = [];
-        foreach ($tokens as $t) {
-            $t = trim($t);
-            if (mb_strlen($t) < 3) {
-                continue; // слишком короткое
-            }
-            $clean[mb_strtolower($t)] = true; // уникальность
-        }
-        return array_keys($clean);
-    }
-
-    /**
-     * Вызов AI (gpt-4o) для полной классификации.
-     *
-     * @return array<string,mixed> {product_type_id, domain_id, confidence, reasoning}
-     */
-    private function callFullAi(
-        array $item,
-        ?ClientCategory $category,
-        \Illuminate\Support\Collection $productTypes,
-        \Illuminate\Support\Collection $domains,
-    ): array {
-        $ptList = $productTypes->map(fn ($pt) => sprintf('  id=%d  name="%s"  slug=%s', $pt->id, $pt->name, $pt->slug))->implode("\n");
-        $domainList = $domains->map(fn ($d) => sprintf('  id=%d  name="%s"  slug=%s', $d->id, $d->name, $d->slug))->implode("\n");
-
-        $systemPrompt = 'Ты — классификатор B2B-запчастей и оборудования. '
-            . 'Тебе дана позиция из заявки и список возможных product_types + domains. '
-            . 'Выбери ОДИН product_type_id, который лучше всего соответствует позиции. '
-            . 'Также выбери наиболее подходящий domain_id — область промышленного применения. '
-            . 'Используй ТОЛЬКО id из списков — не придумывай свои. '
-            . 'ПРАВИЛА ДЛЯ DOMAIN: '
-            . '— если товар предназначен для конкретной отрасли (лифты, эскалаторы, станки, HVAC, '
-            . 'сельхозтехника, строительство, медоборудование и т.п.), обязательно укажи domain_id; '
-            . 'подсказки: бренды и артикулы часто намекают на отрасль (OTIS/Thyssen/Sodimas → лифты; '
-            . 'Danfoss/Siemens для VFD в промышленности чаще лифты/HVAC/станки; SKF подшипники — '
-            . 'смотри по названию и client_category); '
-            . '— NULL для domain используй ТОЛЬКО если товар действительно универсальный: крепёж, '
-            . 'смазки, общий ручной инструмент, расходники без отраслевой специфики; '
-            . '— если сомневаешься — лучше выбрать наиболее вероятный domain, чем null. '
-            . 'Ответ строго JSON: '
-            . '{"product_type_id": int|null, "domain_id": int|null, "confidence": float (0..1), "reasoning": string}. '
-            . 'Если ни один product_type не подходит — product_type_id=null, confidence=0.';
-
-        $userPrompt = "Позиция:\n"
-            . '  name: ' . ($item['name'] ?? '') . "\n"
-            . '  brand: ' . ($item['brand'] ?? '—') . "\n"
-            . '  article: ' . ($item['article'] ?? '—') . "\n"
-            . '  description: ' . ($item['description'] ?? '—') . "\n"
-            . '  quantity: ' . ($item['quantity'] ?? '—') . ' ' . ($item['unit'] ?? '') . "\n"
-            . ($category ? '  client_category: ' . $category->full_path . "\n" : '')
-            . "\nДоступные product_types:\n" . $ptList
-            . "\n\nДоступные domains:\n" . $domainList;
-
-        return $this->ai->jsonCompletion(
-            $this->ai->modelFull(),
-            $systemPrompt,
-            $userPrompt,
-            600
-        );
     }
 
     private function createAiSuggestedCandidate(int $clientCategoryId, int $productTypeId, ?int $domainId, float $confidence): void

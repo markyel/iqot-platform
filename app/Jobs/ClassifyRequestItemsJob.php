@@ -45,12 +45,14 @@ class ClassifyRequestItemsJob implements ShouldQueue
             $input[$it->id] = ['name' => (string) $it->name, 'brand' => $it->brand, 'article' => $it->article, 'category' => $it->category];
         }
         $res = (new ItemClassifier(app(OpenAIClassifierClient::class)))->classify($input);
+        $userId = \App\Models\Request::query()->whereKey($requestId)->value('user_id');
         $n = 0;
         foreach ($items as $it) {
             $c = $res[$it->id] ?? null;
             if ($c === null) {
                 continue;
             }
+            \App\Services\Taxonomy\TaxonomyCandidates::record($c, $input[$it->id], 'cabinet', 'request_items', (int) $it->id, $userId ? "user:{$userId}" : null);
             $it->update([
                 'product_type_id' => $c['product_type_id'],
                 'domain_id' => $it->domain_id ?? $c['domain_id'],

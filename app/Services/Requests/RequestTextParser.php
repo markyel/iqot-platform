@@ -47,7 +47,9 @@ class RequestTextParser
     {
         $items = $this->extract($text);
         foreach ((new ItemClassifier($this->ai))->classify($items) as $k => $c) {
-            $items[$k] = array_merge($items[$k], $c);
+            \App\Services\Taxonomy\TaxonomyCandidates::record($c, $items[$k], 'parser');
+            // В позиции для формы — только поля классификации (fit/suggest_* остаются в кандидатах).
+            $items[$k] = array_merge($items[$k], array_intersect_key($c, array_flip(['product_type_id', 'domain_id', 'type_confidence', 'domain_confidence', 'needs_review'])));
         }
 
         return ['items' => array_values($items), 'items_count' => count($items), 'has_new_classifications' => false];

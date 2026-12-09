@@ -115,6 +115,17 @@ class ClassifyMonitoringCategoriesJob implements ShouldQueue
             return null;
         }
 
+        // Тип лёг не точно / нет нужной области — кандидат в таксономию (09.12.2026). Категорию, для которой не подошёл
+        // никакой тип, «Разным» не помечаем: товары мониторинга остаются без типа до решения по таксономии.
+        if (!empty($res['_taxonomy'])) {
+            \App\Services\Taxonomy\TaxonomyCandidates::record($res['_taxonomy'],
+                ['name' => $category->full_path ?: $category->leaf_name, 'category' => $category->full_path],
+                'monitoring', 'client_categories', (int) $category->id, 'api:' . $category->api_client_id);
+            if (($res['_taxonomy']['fit'] ?? null) === 'none') {
+                return null;
+            }
+        }
+
         return ['product_type_id' => $res['product_type_id'] ?? null, 'domain_id' => $res['domain_id'] ?? null];
     }
 }

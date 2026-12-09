@@ -206,6 +206,13 @@ class InboxProcessingWorker implements ShouldQueue
                 'trust_level' => (string) ($classification['trust_level'] ?? 'red'),
                 'item_status' => 'classified',
             ]);
+            // Тип лёг не точно / нет нужной области — кандидат в таксономию (taxonomy:review, 09.12.2026).
+            if (!empty($classification['_taxonomy'])) {
+                \App\Services\Taxonomy\TaxonomyCandidates::record($classification['_taxonomy'],
+                    ['name' => $item['name'] ?? '', 'brand' => $item['brand'] ?? null, 'article' => $item['article'] ?? null,
+                        'category' => $item['client_category']['code'] ?? null],
+                    'api', 'request_items_staging', (int) $stagingItem->id, 'api:' . $submission->api_client_id);
+            }
 
             // Привязываем очередной hold (если есть) к этому staging item.
             /** @var BalanceHold|null $hold */
