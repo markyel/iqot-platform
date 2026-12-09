@@ -108,7 +108,7 @@ h2 span { font-weight: 400; color: #5B6573; font-size: 11px; padding-left: 8px; 
 <body class="{{ $d['single'] ? 'single' : '' }}">
 
 <div class="foot"><table><tr>
-    <td>Цены — как указали поставщики, за единицу; сумма = цена × количество из заявки. Отчёт IQOT по заявке {{ $d['number'] }}.</td>
+    <td>Цены — как указали поставщики, за единицу; сумма — к оплате за запрошенное количество (с учётом упаковки и минимальной партии), лучшее предложение — с наименьшей суммой. Отчёт IQOT по заявке {{ $d['number'] }}.</td>
     <td class="r" style="width:110px"></td>
 </tr></table></div>
 
@@ -134,7 +134,7 @@ h2 span { font-weight: 400; color: #5B6573; font-size: 11px; padding-left: 8px; 
         $unit = $p['unit'];
     @endphp
     <table class="kpi"><tr>
-        <td class="tile dark"><div class="l">Лучшая цена</div>
+        <td class="tile dark"><div class="l">Лучшее предложение</div>
             @if ($b)
                 <div class="v">{{ $priceOf($b) }} <small>за {{ $unit }}</small>{!! $vatChip($b['vat']) !!}</div>
                 <div class="s">{{ $b['sup'] }} · {{ $sumOf($b) }} за {{ D::qty($p['qty'], $unit) }}</div>
@@ -142,7 +142,7 @@ h2 span { font-weight: 400; color: #5B6573; font-size: 11px; padding-left: 8px; 
                 <div class="v">—</div><div class="s">цен пока нет</div>
             @endif
         </td><td class="gap"></td>
-        <td class="tile acc"><div class="l">Лучшая цена с НДС</div>
+        <td class="tile acc"><div class="l">Лучшее с НДС</div>
             @if ($alt)
                 <div class="v">{{ $priceOf($alt) }} <small>за {{ $unit }}</small></div>
                 <div class="s">{{ $alt['sup'] }} · {{ $sumOf($alt) }} за {{ D::qty($p['qty'], $unit) }}</div>
@@ -203,7 +203,7 @@ h2 span { font-weight: 400; color: #5B6573; font-size: 11px; padding-left: 8px; 
             <th>Позиция</th>
             <th class="r" style="width:52px">Кол-во</th>
             <th class="r" style="width:40px">Предл.</th>
-            <th class="r" style="width:132px">Лучшая цена за ед.</th>
+            <th class="r" style="width:132px">Цена лучшего за ед.</th>
             <th class="r" style="width:84px">Сумма</th>
             <th style="width:150px">Поставщик</th>
             <th class="r" style="width:96px">Цены, ₽ за ед.</th>
@@ -256,7 +256,7 @@ h2 span { font-weight: 400; color: #5B6573; font-size: 11px; padding-left: 8px; 
         <table class="grid">
             <thead><tr>
                 <th>Поставщик</th>
-                <th style="width:150px">Лучшая цена по позициям</th>
+                <th style="width:150px">Лучшее предложение по позициям</th>
                 <th class="r" style="width:92px">Сумма по лучшим</th>
                 <th class="r" style="width:66px">Предложений</th>
                 <th style="width:130px">Телефон</th>

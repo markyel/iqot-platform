@@ -4,9 +4,12 @@
     $nb = D::NB;
     $c = count($p['offers']);
     $ap = fn (array $o) => $o['fx'] && $o['rate'] !== null ? '≈' . $nb : '';
+    // Не разрывать блок между страницами — только если он невысокий: высоту задают примечания поставщиков, а не число
+    // строк (09.12.2026: 5 предложений с длинными примечаниями уехали со 2-й страницы, первая осталась пустой).
+    $keep = array_sum(array_map(fn ($o) => max(2, (int) ceil((mb_strlen($o['terms']) + min(320, mb_strlen($o['note']))) / 105)), $p['offers'])) <= 14;
     $parts = array_filter([$p['brand'], $p['article'] !== '' ? 'арт.' . $nb . $p['article'] : '', D::qty($p['qty'], $p['unit'])]);
 @endphp
-<div class="pos{{ $c <= 12 ? ' keep' : '' }}" style="margin-top:{{ $top }}px">
+<div class="pos{{ $keep ? ' keep' : '' }}" style="margin-top:{{ $top }}px">
     <table class="pos-h"><tr>
         <td class="first"><span class="num">{{ $p['n'] }}</span></td>
         <td><div class="pos-name">{{ $p['name'] }}</div><div class="pos-meta">{{ implode('  ·  ', $parts) }}</div></td>
@@ -35,7 +38,7 @@
                     <td class="no">{{ $k + 1 }}</td>
                     <td>
                         <span class="sup">{{ $o['sup'] }}</span>
-                        @if ($o['win']){!! $contacts ? ' ' : '<br>' !!}<span class="tag">ЛУЧШАЯ ЦЕНА</span>@endif
+                        @if ($o['win']){!! $contacts ? ' ' : '<br>' !!}<span class="tag">ВЫГОДНЕЕ ВСЕГО</span>@endif
                         @if ($contacts)
                             @php $line2 = implode(' · ', array_filter([$o['email'], $o['site']])); @endphp
                             <div class="contact mt">{{ $o['contact'] !== '' ? $o['contact'] . ', ' : '' }}{{ $o['phone'] ?: '' }}@if ($line2 !== '')<br>{{ $line2 }}@endif</div>
