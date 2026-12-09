@@ -207,7 +207,10 @@ class PlanDayCampaign extends Command
             $failStreak = 0;
             foreach ($itemRows as $iid => $it) {
                 $poolIds = $poolMap[$iid] ?? [];
-                if ($poolIds === [] || $failStreak >= 3) {
+                // Пустой пул — тоже ищем (09.12.2026, REQ-20261209-3813: болт, под который в базе нет поставщиков, —
+                // без поиска позиция оставалась пустой навсегда, «дожим» берёт только позиции с письмами). Без типа
+                // товара discovery поставщика не заведёт — такие пропускаем.
+                if (($poolIds === [] && (int) ($it['product_type_id'] ?? 0) <= 0) || $failStreak >= 3) {
                     continue;
                 }
                 $key = 'dayplan:yx:item:' . $iid;
