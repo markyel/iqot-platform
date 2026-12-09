@@ -43,16 +43,18 @@ class PoolBoost
         $planDays = max(1, (int) ($cfg['plan_days'] ?? 10));
 
         $db = DB::connection(self::CONN);
-        // Позиции заявок клиентов (не мониторинга) с хотя бы одним письмом; последнее письмо — давно.
+        // Позиции заявок клиентов (не мониторинга): последнее письмо — давно, либо писем нет совсем, а позиции больше суток
+        // (09.12.2026: позиция без пула раньше в дожим не попадала — REQ-20261209-3813). Без типа товара discovery
+        // поставщика не заведёт — такие пропускаются ниже.
         $rows = $db->table('request_items as ri')->join('requests as r', 'r.id', '=', 'ri.request_id')
-            ->join('request_item_responses as rir', 'rir.request_item_id', '=', 'ri.id')
-            ->join('email_queue as eq', 'eq.id', '=', 'rir.email_queue_id')
+            ->leftJoin('request_item_responses as rir', 'rir.request_item_id', '=', 'ri.id')
+            ->leftJoin('email_queue as eq', 'eq.id', '=', 'rir.email_queue_id')
             ->where(fn ($q) => $q->whereNull('r.source')->orWhere('r.source', '!=', 'monitoring'))
             ->whereNotIn('r.status', ['completed', 'cancelled', 'draft'])
             ->where('r.created_at', '>=', now()->subDays($maxAge))
             ->where(fn ($q) => $q->whereNull('r.collection_deadline')->orWhere('r.collection_deadline', '>', now()))
             ->groupBy('ri.id', 'ri.request_id', 'ri.name', 'ri.brand', 'ri.article', 'ri.product_type_id', 'ri.domain_id', 'r.offer_target', 'r.max_reach')
-            ->havingRaw('MAX(eq.created_at) < ?', [now()->subDays($wait)])
+            ->havingRaw('(MAX(eq.created_at) IS NULL AND MAX(ri.created_at) < ?) OR MAX(eq.created_at) < ?', [now()->subDay(), now()->subDays($wait)])
             ->get(['ri.id', 'ri.request_id', 'ri.name', 'ri.brand', 'ri.article', 'ri.product_type_id', 'ri.domain_id', 'r.offer_target', 'r.max_reach']);
         if ($rows->isEmpty()) {
             return $out;
