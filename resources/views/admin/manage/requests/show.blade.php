@@ -223,7 +223,7 @@
                         <td data-label="Название">{{ $item['name'] ?? '-' }}</td>
                         <td data-label="Бренд">{{ $item['brand'] ?? '-' }}</td>
                         <td data-label="Артикул"><span class="text-code">{{ $item['article'] ?? '-' }}</span></td>
-                        <td data-label="Кол-во">{{ $item['quantity'] ?? 1 }}</td>
+                        <td data-label="Кол-во">{{ \App\Support\Format::qty($item['quantity'] ?? 1) }}</td>
                         <td data-label="Ед. изм.">{{ $item['unit'] ?? 'шт' }}</td>
                         <td data-label="Категория">{{ $item['category'] ?? '-' }}</td>
                     </tr>

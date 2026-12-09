@@ -85,7 +85,7 @@
                                     <strong>{{ $it->name }}</strong><br>
                                     <small style="color: var(--gray-600);">
                                         {{ $it->brand ?? '' }} {{ $it->article ?? '' }}
-                                        — {{ $it->quantity }} {{ $it->unit }}
+                                        — {{ \App\Support\Format::qty($it->quantity) }} {{ $it->unit }}
                                     </small>
                                 </td>
                                 <td>

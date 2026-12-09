@@ -39,6 +39,15 @@ class SupplierReplyAnalyzer
     {
         $system = $this->systemPrompt();
         $userPrompt = $this->buildUserPrompt($context);
+        // Запрошенное количество по позициям — для пересчёта упаковок в normalize().
+        $this->requestedQty = [];
+        foreach ((array) ($context['items'] ?? []) as $it) {
+            $it = (array) $it;
+            $id = (int) ($it['item_id'] ?? $it['id'] ?? 0);
+            if ($id > 0) {
+                $this->requestedQty[$id] = (float) ($it['quantity'] ?? 0);
+            }
+        }
 
         $result = $this->runPass($system, $userPrompt);
 
@@ -139,6 +148,43 @@ class SupplierReplyAnalyzer
         return implode("\n\n", $parts);
     }
 
+    /** @var array<int,float> item_id => запрошенное количество */
+    private array $requestedQty = [];
+
+    /**
+     * Цена за упаковку штучного товара (09.12.2026, REQ-20261209-3813: «упаковка 100 шт — 1430 руб» записалась как
+     * 1430 ₽/шт и 28 600 ₽ за 20 шт). Считаем кодом, не моделью: цена за штуку = цена упаковки ÷ штук в ней; сумма —
+     * стоимость минимальной закупки, покрывающей запрошенное: целые упаковки, не меньше минимальной партии.
+     * Без упаковки, но с минимальной партией больше запрошенного — сумма за минимальную партию.
+     *
+     * @param array<string,mixed> $offer
+     * @return array<string,mixed>
+     */
+    public static function applyPack(array $offer, float $requested): array
+    {
+        $packSize = (float) ($offer['pack_size'] ?? 0);
+        $packPrice = (float) ($offer['pack_price'] ?? 0);
+        $moq = (float) ($offer['min_order_qty'] ?? 0);
+        $need = max($requested, $moq, 0.0);
+        if ($packSize > 1 && $packPrice > 0) {
+            $packs = max(1, (int) ceil(($need > 0 ? $need : $packSize) / $packSize));
+            $offer['price_per_unit'] = $packPrice / $packSize;
+            $offer['total_price'] = $packs * $packPrice;
+            $note = sprintf('Цена за упаковку %s шт — %s; к заказу %d уп. (%s шт)', self::num($packSize), self::num($packPrice), $packs, self::num($packs * $packSize));
+            $offer['notes'] = trim(($offer['notes'] ?? '') . (empty($offer['notes']) ? '' : '. ') . $note);
+        } elseif ($moq > $requested && $requested > 0 && (float) ($offer['price_per_unit'] ?? 0) > 0) {
+            $offer['total_price'] = (float) $offer['price_per_unit'] * $moq;
+            $offer['notes'] = trim(($offer['notes'] ?? '') . (empty($offer['notes']) ? '' : '. ') . 'Минимальная партия ' . self::num($moq) . ' шт');
+        }
+
+        return $offer;
+    }
+
+    private static function num(float $v): string
+    {
+        return rtrim(rtrim(number_format($v, 2, ',', ' '), '0'), ',');
+    }
+
     /**
      * Порт «Parse AI Response»: приводит ответ к ожидаемой структуре и округляет
      * цены до 2 знаков. (Прокси работает в режиме json_object, поэтому
@@ -154,6 +200,7 @@ class SupplierReplyAnalyzer
             if (!is_array($offer)) {
                 continue;
             }
+            $offer = self::applyPack($offer, $this->requestedQty[(int) ($offer['item_id'] ?? 0)] ?? 0.0);
             $offer['price_per_unit'] = $this->round2($offer['price_per_unit'] ?? null);
             $offer['total_price'] = $this->round2($offer['total_price'] ?? null);
             $offers[] = $offer;
@@ -399,6 +446,11 @@ has_offers = true, СОЗДАЙ OFFER из данных документа.
 🚨 ПАКЕТНОЕ ЦЕНООБРАЗОВАНИЕ: цена за упаковку, запрос в единицах (кг/м/л) →
 price_per_unit = цена_за_упаковку ÷ вес_ОДНОЙ_упаковки (НЕ на количество упаковок!).
 
+🚨 УПАКОВКИ ШТУЧНОГО ТОВАРА: «упаковка 100 шт — 1430 руб», «пачка 50 шт», «коробка», «фасовка», «продаём кратно
+упаковке» — цена названа за УПАКОВКУ. Тогда заполни pack_size (штук в одной упаковке) и pack_price (цена ОДНОЙ
+упаковки), а price_per_unit и total_price — как получится: их пересчитает система. Минимальная партия («от 50 шт»,
+«минимальный заказ 2 упаковки» → в штуках) — min_order_qty. Если цена за штуку — pack_size и pack_price = null.
+
 🚨 ВАЛЮТА (currency) — заполняй ОБЯЗАТЕЛЬНО:
 "руб"/"₽"/"р."/"RUB" → "RUB"; "евро"/"€"/"EUR" → "EUR"; "$"/"USD"/"долл" → "USD";
 "юан"/"¥"/"CNY" → "CNY". Не указана → "RUB" + пометка в notes.
@@ -505,6 +557,9 @@ rejection_reason (ТОЛЬКО при email_type="rejection"):
       "position_number": number,
       "price_per_unit": number,
       "total_price": number,
+      "pack_size": number | null,
+      "pack_price": number | null,
+      "min_order_qty": number | null,
       "currency": "RUB",
       "price_includes_vat": boolean | null,
       "delivery_days": number | null,

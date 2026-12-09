@@ -134,7 +134,7 @@
                                     <td>{{ $item['name'] ?? '' }}</td>
                                     <td>{{ $item['brand'] ?? '-' }}</td>
                                     <td>{{ $item['article'] ?? '-' }}</td>
-                                    <td>{{ $item['quantity'] ?? 1 }}</td>
+                                    <td>{{ \App\Support\Format::qty($item['quantity'] ?? 1) }}</td>
                                     <td>{{ $item['unit'] ?? 'шт' }}</td>
                                     <td>{{ $item['category'] ?? '-' }}</td>
                                     <td>

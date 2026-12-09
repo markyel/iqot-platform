@@ -109,7 +109,7 @@
                                     <strong>{{ $item->name }}</strong><br>
                                     <small style="color: var(--gray-600);">
                                         {{ $item->brand ?: '' }} {{ $item->article ?: '' }}
-                                        — {{ $item->quantity }} {{ $item->unit }}
+                                        — {{ \App\Support\Format::qty($item->quantity) }} {{ $item->unit }}
                                     </small>
                                     @if($item->clientCategory)
                                         <div style="font-size: 0.85em; color: var(--gray-500);">

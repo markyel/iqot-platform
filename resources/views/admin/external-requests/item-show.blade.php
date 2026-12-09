@@ -86,7 +86,7 @@
 
                 <div>
                     <div class="form-label">Количество</div>
-                    <div style="color: var(--neutral-900); font-weight: 600;">{{ $item->quantity }} {{ $item->unit }}</div>
+                    <div style="color: var(--neutral-900); font-weight: 600;">{{ \App\Support\Format::qty($item->quantity) }} {{ $item->unit }}</div>
                 </div>
 
                 @if($item->category)

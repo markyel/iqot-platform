@@ -217,7 +217,7 @@
                             @if($item->article)
                                 <span>Артикул: <strong style="color: var(--neutral-700);">{{ $item->article }}</strong></span> •
                             @endif
-                            <span>Количество: <strong style="color: var(--neutral-700);">{{ $item->quantity }} {{ $item->unit }}</strong></span>
+                            <span>Количество: <strong style="color: var(--neutral-700);">{{ \App\Support\Format::qty($item->quantity) }} {{ $item->unit }}</strong></span>
                         </div>
                         @if($item->description)
                         <div style="color: var(--neutral-600); font-size: 0.875rem; margin-top: var(--space-2);">

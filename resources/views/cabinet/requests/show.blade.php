@@ -186,7 +186,7 @@
                             </div>
                             <div>
                                 <div class="text-muted" style="font-size: 0.875rem; margin-bottom: var(--space-1);">Количество</div>
-                                <div style="font-weight: 500;">{{ $item->quantity ?? '—' }}</div>
+                                <div style="font-weight: 500;">{{ \App\Support\Format::qty($item->quantity ?? null) }}</div>
                             </div>
                         @else
                             <div>
@@ -205,7 +205,7 @@
                             </div>
                             <div>
                                 <div class="text-muted" style="font-size: 0.875rem; margin-bottom: var(--space-1);">Количество</div>
-                                <div style="font-weight: 500;">{{ $item->quantity ?? '—' }}</div>
+                                <div style="font-weight: 500;">{{ \App\Support\Format::qty($item->quantity ?? null) }}</div>
                             </div>
                         @endif
                     </div>

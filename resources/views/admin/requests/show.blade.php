@@ -233,7 +233,7 @@
                         </td>
                         <td data-label="Бренд">{{ $item->brand ?? '—' }}</td>
                         <td data-label="Артикул" style="font-family: var(--font-mono); font-size: var(--text-sm);">{{ $item->article ?? '—' }}</td>
-                        <td data-label="Количество" style="font-weight: 600;">{{ $item->quantity }}</td>
+                        <td data-label="Количество" style="font-weight: 600;">{{ \App\Support\Format::qty($item->quantity) }}</td>
                         <td data-label="Ед. изм.">{{ $item->unit ?? 'шт.' }}</td>
                         <td data-label="Категория">
                             @if($item->category)

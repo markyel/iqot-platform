@@ -54,6 +54,8 @@ class RequestReportData
                     'days' => $o->delivery_days ? (int) $o->delivery_days : null,
                     'terms' => trim((string) ($o->payment_terms ?? '')),
                     'note' => trim((string) ($o->notes ?? '')),
+                    // Сумма закупки поставщика больше цены × количество — упаковка или минимальная партия (09.12.2026).
+                    'total' => (float) ($o->total_price ?? 0) > $orig * $qty * 1.01 ? (float) $o->total_price : null,
                 ];
             }
             // По рублёвой цене; без курса — в конце.
@@ -67,7 +69,8 @@ class RequestReportData
             foreach ($offers as $k => &$o) {
                 $o['win'] = $best !== null && $k === 0 && $o['rub'] !== null;
                 $o['diff'] = $o['rub'] !== null && $min ? ($o['win'] ? null : (int) round(100 * ($o['rub'] - $min) / $min)) : null;
-                $o['sum'] = $o['rub'] !== null ? $o['rub'] * $qty : $o['orig'] * $qty;
+                $o['sum'] = $o['total'] !== null ? ($o['rate'] !== null ? round($o['total'] * $o['rate'], 2) : $o['total'])
+                    : ($o['rub'] !== null ? $o['rub'] * $qty : $o['orig'] * $qty);
                 $fxUsed = $fxUsed || ($o['fx'] && $o['rate'] !== null);
                 $sup = &$sups[$o['supplier_id']];
                 $sup ??= ['name' => $o['sup'], 'contact' => $o['contact'], 'phone' => $o['phone'], 'email' => $o['email'], 'site' => $o['site'],
@@ -93,7 +96,7 @@ class RequestReportData
             $offersCnt += count($offers);
             if ($best) {
                 $covered++;
-                $tBest += $min * $qty;
+                $tBest += $offers[0]['win'] ? $offers[0]['sum'] : $min * $qty; // сумма закупки лучшего (упаковка/мин. партия)
                 $tAvg += $avg * $qty;
                 $bestVat += $best['vat'] === true ? 1 : 0;
                 $fxBest += $best['fx'] ? 1 : 0;

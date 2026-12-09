@@ -148,7 +148,7 @@
                         </td>
                         <td>{{ $item->brand ?? '—' }}</td>
                         <td style="font-family: monospace; font-size: 0.875rem;">{{ $item->article ?? '—' }}</td>
-                        <td style="text-align: center; font-weight: 600;">{{ $item->quantity }}</td>
+                        <td style="text-align: center; font-weight: 600;">{{ \App\Support\Format::qty($item->quantity) }}</td>
                         <td style="color: #6b7280;">{{ $item->unit ?? 'шт.' }}</td>
                         <td>
                             <span style="padding: 0.25rem 0.5rem; background: #f3f4f6; border-radius: 0.375rem; font-size: 0.75rem;">
