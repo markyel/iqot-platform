@@ -92,5 +92,9 @@ class AliasBranchTest extends TestCase
         $this->assertSame('Ролик', CampaignEmailBuilder::cleanTaglessSubject('Ролик №'));
         $this->assertSame('Ролик — цена?', CampaignEmailBuilder::cleanTaglessSubject('Ролик — цена?'));
         $this->assertSame('Ремень D4*600 KM-2', CampaignEmailBuilder::cleanTaglessSubject('Ремень D4*600 KM-2 —'));
+        // Хвост на «з», «р», «Г», «Д» — последний байт буквы совпадал с байтом «·», «—», «–» (08.12.2026, 1366 при записи).
+        foreach (['Башмак для направляющей, из', 'Контроллер', 'Датчик ДГ', 'Ролик Д'] as $t) {
+            $this->assertSame($t, CampaignEmailBuilder::cleanTaglessSubject($t . ' —'));
+        }
     }
 }
