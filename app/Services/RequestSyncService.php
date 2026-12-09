@@ -24,6 +24,16 @@ class RequestSyncService
     {
         $mainDb = DB::connection($this->connection);
 
+        // Позиции без типа товара (фоновая классификация не успела или упала) — классифицируем сейчас: без типа пул
+        // поставщиков не собирается (REQ-20261209-3813). Сбой ИИ одобрение не блокирует.
+        try {
+            if (\App\Jobs\ClassifyRequestItemsJob::classifyMissing((int) $localRequest->id) > 0) {
+                $localRequest->load('items');
+            }
+        } catch (\Throwable $e) {
+            Log::warning('RequestSyncService: классификация перед одобрением не удалась', ['request_id' => $localRequest->id, 'error' => $e->getMessage()]);
+        }
+
         try {
             $mainDb->beginTransaction();
 

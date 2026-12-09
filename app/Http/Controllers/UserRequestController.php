@@ -270,6 +270,9 @@ class UserRequestController extends Controller
                 ];
             });
 
+            // Ручные позиции без типа товара — классифицируем в фоне, чтобы модератор видел тип до одобрения (09.12.2026).
+            \App\Jobs\ClassifyRequestItemsJob::dispatch((int) $result['request_id']);
+
             return response()->json([
                 'success' => true,
                 'request_id' => $result['request_id'],

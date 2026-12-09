@@ -3,13 +3,9 @@
 namespace App\Services\Requests;
 
 use App\Jobs\ParseRequestTextJob;
-use App\Models\ApplicationDomain;
 use App\Models\Category;
 use App\Models\ParseTask;
-use App\Models\ProductType;
 use App\Services\Api\OpenAIClassifierClient;
-use Illuminate\Support\Collection;
-use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 
 /**
@@ -17,13 +13,10 @@ use Illuminate\Support\Str;
  * Асинхронно, как и раньше: parseRequestAsync() заводит parse_tasks и ставит ParseRequestTextJob, UI опрашивает getTaskStatus().
  *
  * Два шага: (1) ИИ выделяет позиции (название, бренд, артикул, кол-во, ед., категория из справочника);
- * (2) тип товара и область применения — пачкой по CLASSIFY_CHUNK позиций за вызов, из кандидатов,
- * найденных по словам позиции в product_types (id вне списка отбрасываются).
+ * (2) тип товара и область применения — ItemClassifier (всё дерево таксономии, пачками).
  */
 class RequestTextParser
 {
-    private const CLASSIFY_CHUNK = 20;
-    private const TYPES_PER_ITEM = 25;
     private const MAX_ITEMS = 300;
 
     public function __construct(private readonly OpenAIClassifierClient $ai)
@@ -53,8 +46,8 @@ class RequestTextParser
     public function parse(string $text): array
     {
         $items = $this->extract($text);
-        foreach (array_chunk(array_keys($items), self::CLASSIFY_CHUNK) as $keys) {
-            $this->classifyChunk($items, $keys);
+        foreach ((new ItemClassifier($this->ai))->classify($items) as $k => $c) {
+            $items[$k] = array_merge($items[$k], $c);
         }
 
         return ['items' => array_values($items), 'items_count' => count($items), 'has_new_classifications' => false];
@@ -98,85 +91,6 @@ class RequestTextParser
         }
 
         return $out;
-    }
-
-    /**
-     * @param array<int,array<string,mixed>> $items
-     * @param int[] $keys
-     */
-    private function classifyChunk(array &$items, array $keys): void
-    {
-        $types = collect();
-        foreach ($keys as $k) {
-            $types = $types->merge($this->candidateTypes($items[$k]));
-        }
-        $types = $types->unique('id')->values();
-        if ($types->isEmpty()) {
-            $types = ProductType::query()->where('is_active', 1)->where('status', 'active')->where('is_leaf', 1)
-                ->orderBy('name')->limit(250)->get(['id', 'name']);
-        }
-        $domains = ApplicationDomain::query()->where('is_active', 1)->where('status', 'active')->orderBy('name')->get(['id', 'name']);
-
-        $system = "Ты классификатор B2B-товаров. Для каждой позиции выбери product_type_id (тип товара) и domain_id (область применения: лифты, эскалаторы, HVAC, станки…) ТОЛЬКО из списков.\n"
-            . "Бренды и артикулы подсказывают отрасль (OTIS/Thyssen/Sodimas → лифты). domain_id = null только для универсальных товаров (крепёж, смазки, общий инструмент).\n"
-            . "Если подходящего типа нет — product_type_id = null.\n"
-            . "Ответ строго JSON: {\"items\":[{\"i\":int,\"product_type_id\":int|null,\"domain_id\":int|null,\"confidence\":number}]}.";
-        $user = "Позиции:\n";
-        foreach ($keys as $k) {
-            $it = $items[$k];
-            $user .= "  i={$k}: {$it['name']}" . ($it['brand'] ? " | бренд {$it['brand']}" : '') . ($it['article'] ? " | арт. {$it['article']}" : '') . "\n";
-        }
-        $user .= "\nТипы товаров:\n" . $types->map(fn ($t) => "  id={$t->id} {$t->name}")->implode("\n")
-            . "\n\nОбласти применения:\n" . $domains->map(fn ($d) => "  id={$d->id} {$d->name}")->implode("\n");
-
-        try {
-            $res = $this->ai->jsonCompletion($this->ai->modelFull(), $system, $user, 2000);
-        } catch (\Throwable $e) {
-            Log::warning('RequestTextParser: classification failed', ['error' => $e->getMessage()]);
-
-            return;
-        }
-        $typeIds = $types->pluck('id')->map(fn ($v) => (int) $v)->all();
-        $domainIds = $domains->pluck('id')->map(fn ($v) => (int) $v)->all();
-        foreach ((array) ($res['items'] ?? []) as $r) {
-            $k = (int) ($r['i'] ?? -1);
-            if (!in_array($k, $keys, true)) {
-                continue;
-            }
-            $pt = isset($r['product_type_id']) ? (int) $r['product_type_id'] : null;
-            $dm = isset($r['domain_id']) ? (int) $r['domain_id'] : null;
-            $conf = round(max(0, min(1, (float) ($r['confidence'] ?? 0))), 2);
-            $pt = $pt !== null && in_array($pt, $typeIds, true) ? $pt : null;
-            $dm = $dm !== null && in_array($dm, $domainIds, true) ? $dm : null;
-            $items[$k]['product_type_id'] = $pt;
-            $items[$k]['domain_id'] = $dm;
-            $items[$k]['type_confidence'] = $pt ? $conf : null;
-            $items[$k]['domain_confidence'] = $dm ? $conf : null;
-            $items[$k]['needs_review'] = $pt === null || $conf < 0.9;
-        }
-    }
-
-    /** Кандидаты типов по словам позиции (как prefilter классификатора API). */
-    private function candidateTypes(array $item): Collection
-    {
-        $raw = trim($item['name'] . ' ' . ($item['brand'] ?? '') . ' ' . ($item['article'] ?? ''));
-        $terms = [];
-        foreach (preg_split('/[^\p{L}\p{N}]+/u', $raw) ?: [] as $t) {
-            if (mb_strlen($t) >= 3 && !preg_match('/^\d+$/', $t)) {
-                $terms[mb_strtolower($t)] = true;
-            }
-        }
-        if ($terms === []) {
-            return collect();
-        }
-
-        return ProductType::query()->where('is_active', 1)->where('status', 'active')->where('is_leaf', 1)
-            ->where(function ($q) use ($terms) {
-                foreach (array_keys($terms) as $t) {
-                    $q->orWhere('name', 'LIKE', '%' . $t . '%')
-                        ->orWhereRaw("JSON_SEARCH(LOWER(CAST(keywords AS CHAR)), 'one', ?) IS NOT NULL", ['%' . $t . '%']);
-                }
-            })->limit(self::TYPES_PER_ITEM)->get(['id', 'name']);
     }
 
     private static function nullable(mixed $v, int $max): ?string
