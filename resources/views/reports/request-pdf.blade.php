@@ -86,6 +86,7 @@ h2 span { font-weight: 400; color: #5B6573; font-size: 11px; padding-left: 8px; 
 .pos-name { font-size: 12.5px; font-weight: 600; color: #17202B; line-height: 1.3; }
 .pos-meta { font-size: 10.5px; color: #5B6573; margin-top: 1px; }
 .offers th { padding-top: 8px; }
+.offers th, .offers td { padding-left: 5px; padding-right: 5px; }
 .offers tr.win td { background: #FFF6EE; }
 .sup { font-weight: 600; }
 .terms { font-weight: 600; color: #17202B; }
@@ -156,7 +157,7 @@ h2 span { font-weight: 400; color: #5B6573; font-size: 11px; padding-left: 8px; 
             <div class="s">{{ $p['avg'] === null ? '' : 'средняя ' . D::money(round($p['avg'])) }}</div></td>
     </tr></table>
 
-    @include('reports.request-pdf-position', ['p' => $p, 'contacts' => false, 'top' => 10, 'supW' => 150])
+    @include('reports.request-pdf-position', ['p' => $p, 'contacts' => false, 'top' => 10, 'supW' => 140])
 
     <div class="legend">НДС в цене: <span class="chip v1">с НДС</span>включён <span class="chip v0">без НДС</span>не включён <span class="chip vn">НДС ?</span>поставщик не указал — уточните перед заказом.@if ($d['fxUsed']) <b style="color:#1E3A5F">≈</b> — цена дана в валюте и пересчитана в рубли по курсу ЦБ РФ.@endif КП и счета, присланные поставщиками файлами, — в комплекте «отчёт + КП».</div>
 

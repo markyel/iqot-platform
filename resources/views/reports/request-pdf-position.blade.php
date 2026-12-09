@@ -23,12 +23,12 @@
         <table class="grid offers">
             <thead><tr>
                 <th style="width:18px">#</th>
-                <th style="width:{{ $supW ?? ($contacts ? 200 : 190) }}px">{{ $contacts ? 'Поставщик и контакты' : 'Поставщик' }}</th>
-                <th class="r" style="width:84px">Цена за ед.</th>
-                <th class="r" style="width:58px">К лучшей</th>
-                <th class="r" style="width:92px">Сумма</th>
-                <th style="width:62px">НДС</th>
-                <th class="r" style="width:48px">Срок</th>
+                <th style="width:{{ $supW ?? ($contacts ? 190 : 160) }}px">{{ $contacts ? 'Поставщик и контакты' : 'Поставщик' }}</th>
+                <th class="r" style="width:78px">Цена за ед.</th>
+                <th class="r" style="width:48px">К лучшей</th>
+                <th class="r" style="width:84px">Сумма</th>
+                <th style="width:52px">НДС</th>
+                <th class="r" style="width:42px">Срок</th>
                 <th>Условия и примечания поставщика</th>
             </tr></thead>
             <tbody>
