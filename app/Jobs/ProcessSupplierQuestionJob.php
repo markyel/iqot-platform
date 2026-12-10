@@ -80,7 +80,7 @@ class ProcessSupplierQuestionJob implements ShouldQueue
                     ?? (self::isMonitoringBatch($batchId) ? self::monitoringAnswer($question, $sender) : null)
                     ?? self::followUpAnswer($question);
                 if ($typical !== null) {
-                    if (self::recentlyRepliedTo($question, $batch, 24)) {
+                    if (self::sameAnswerSent($question, $batch, $typical) || self::recentlyRepliedTo($question, $batch, 24)) {
                         self::closeSilently($question);
                         Log::info('ProcessSupplierQuestionJob: повтор типового вопроса за сутки — закрыт без ответа', ['question_id' => $this->questionId]);
                     } else {
@@ -100,7 +100,24 @@ class ProcessSupplierQuestionJob implements ShouldQueue
             $typical = self::requisitesAnswer($question, $sender ?? (object) ['organization_name' => 'x']) !== null ? null
                 : ((self::isMonitoringBatch($batchId) ? self::monitoringAnswer($question, $sender) : null) ?? self::followUpAnswer($question));
             if ($typical !== null) {
-                $this->autoAnswer($loader, $batch, $sender, $question, self::forced($typical, $question));
+                // Тот же ответ по правилу уже ушёл этому поставщику с этого ящика (09.12.2026: ЛифтКомпани дважды
+                // попросил фото, ЭТМ дважды спросил про аналог — дважды ушёл одинаковый текст) — повтор ничего не даёт.
+                if (self::sameAnswerSent($question, $batch, $typical)) {
+                    self::closeSilently($question);
+                    Log::info('ProcessSupplierQuestionJob: тот же ответ по правилу уже отправлен — закрыт без ответа', ['question_id' => $this->questionId]);
+                } else {
+                    $this->autoAnswer($loader, $batch, $sender, $question, self::forced($typical, $question));
+                }
+
+                return;
+            }
+            // Реквизиты вместе с параметром позиции (09.12.2026, БК-Сибирь: «укажите длину болта и предоставьте
+            // реквизиты» — ушли только реквизиты). Параметр знает только заказчик: реквизиты — автоответом, вопрос —
+            // автору заявки. В заявках мониторинга такие вопросы закрывают правила выше.
+            if (!self::isMonitoringBatch($batchId) && ($req = self::requisitesAnswer($question, $sender)) !== null && self::asksItemParameter($question)) {
+                $this->autoAnswer($loader, $batch, $sender, $question, self::forced(
+                    $req . "\n\nВопрос по характеристикам позиции передали заказчику — ответим отдельным письмом.", $question));
+                $this->forwardToAuthor($loader, $batchId, $question, ['related_item_id' => $question->request_item_id ?? null], []);
 
                 return;
             }
@@ -389,11 +406,26 @@ class ProcessSupplierQuestionJob implements ShouldQueue
         if (preg_match('/код\w*\s+товара|ваш\w*\s+код|код\w*\s+(по\s+)?(наш|ваш)\w*\s+(каталог|сайт|номенклатур)|наш\w*\s+код/u', $text)) {
             return 'Кода по вашему каталогу у нас нет. ' . $about() . ' Подберите, пожалуйста, по артикулу производителя.' . $link();
         }
+        // «Для подбора аналога нужны характеристики», «по каким параметрам подбирать аналог?» (ЭТМ 09.12.2026: ушло
+        // «интересуют оба варианта» — мимо вопроса). Характеристик у нас нет — подбор по артикулу.
+        if (preg_match('/аналог|замен/u', $text) && preg_match('/характеристик|параметр|по\s+каким|для\s+подбора|габарит|размер/u', $text)) {
+            return 'Характеристик сверх названия и артикула у нас нет. ' . $about()
+                . ' Подберите, пожалуйста, аналог по артикулу производителя; если подобрать нельзя — так и напишите.' . $link();
+        }
         if (preg_match('/дополнительн\w*\s+(данн|информац|сведени)|(более\s+)?(подробн|полн)\w*\s+(данн|информац|описани|наименовани)|подробнее\s+(о|про|по)\s+позици/u', $text)) {
             return 'Других данных по позиции нет. ' . $about() . ' Если нужно что-то конкретное — напишите, что именно.' . $link();
         }
         if (preg_match('/оригинал|аналог|замен/u', $text)) {
+            // «Оригинал не поставляется / снят с производства» — нужен только аналог.
+            if (preg_match('/не\s+(поставля|производ|выпуска|возим|прода)\w*|снят\w*\s+с\s+производств|нет\s+в\s+(наличи|продаж)|недоступ/u', $text)) {
+                return 'Тогда интересует аналог: пришлите, пожалуйста, цену аналога с указанием производителя. ' . $about();
+            }
+
             return 'Интересуют оба варианта: укажите, пожалуйста, цены и на оригинал, и на аналог (с производителем аналога).';
+        }
+        // «Какие документы требуются?» (09.12.2026: ИИ ответил «для оформления заказа…» — звучит как обещание заказа).
+        if (preg_match('/как\w*\s+(именно\s+)?(документ|бумаг)|документ\w*\s+(нужн|требу|потребу|необходим)|(нужн|требу)\w*\s+(ли\s+)?(закрывающ|сопроводит|отгрузочн)\w*\s+документ/u', $text)) {
+            return 'Сейчас нужно только КП. При заказе — счёт и УПД (или ТОРГ-12 и счёт-фактура); сертификаты и паспорта, если есть, приложите к КП.';
         }
         // Условия поставщика («только Китай, партия от 5 шт. — устраивает?»). Не физлицо/чек — там ИИ отвечает «работаем как юрлицо».
         if (preg_match('/устраива|устроит|подойд[её]т\s+ли|подходит\s+ли|рассмотрите\s+ли|готовы\s+ли\s+(вы\s+)?(взять|купить|приобрест)|минимальн\w*\s+(парти|заказ)|кратност/u', $text)
@@ -532,6 +564,10 @@ class ProcessSupplierQuestionJob implements ShouldQueue
         if (preg_match('/(решени|рассмотрел|актуальн)\w*.{0,60}(сч[её]т|кп\b|коммерческ|предложени)|(сч[её]т|кп\b|коммерческ\w*\s+предложени).{0,60}(решени|актуальн|рассмотр)|(пришл|пришёл|пришел|получил|дошл|дошёл|дошел|ознакомил)\w*\s+ли\b|нужно\s+ли\s+(подготовить|выставить|сформировать)\s+сч[её]т/u', $text)) {
             return 'Спасибо, ваше предложение получили. Решение по закупке пока не принято — по итогам рассмотрения предложений вернёмся к вам.';
         }
+        // «Счёт выставляем?» (09.12.2026: ИИ ответил «условия оплаты обсуждаются индивидуально» — мимо вопроса).
+        if (preg_match('/сч[её]т\w*\s+(вам\s+)?выставля(ем|ть|ете|ю)|выставля(ем|ть|ете|ю)\s+(ли\s+)?(вам\s+)?сч[её]т|выставить\s+(вам\s+)?сч[её]т|сч[её]т\s+(вам\s+)?выставить/u', $text)) {
+            return 'Пока нужно только КП — счёт попросим после согласования закупки.';
+        }
 
         return null;
     }
@@ -544,6 +580,33 @@ class ProcessSupplierQuestionJob implements ShouldQueue
             ->when($batch !== null, fn ($w) => $w->where('sender_id', (int) $batch->sender_id))
             ->where('created_at', '>=', now()->subHours($hours))
             ->exists();
+    }
+
+    /** Вопрос о параметре позиции, который знает только заказчик: длина, размер, исполнение, материал… */
+    public static function asksItemParameter(object $question): bool
+    {
+        $text = mb_strtolower((string) ($question->question_text ?? ''));
+
+        return (bool) preg_match('/длин\w*|диаметр|габарит|размер(?!\w*\s+(парти|заказ|скидк))|исполнени|материал|марк\w*\s+стали|класс\w*\s+прочност|характеристик|параметр|модел\w*\s+(оборудован|лифт|станк|техник)|какой\s+(именно|нужен)|какая\s+(именно|нужна)|какое\s+(именно|нужно)/u', $text);
+    }
+
+    /**
+     * Этот же текст ответа уже уходил поставщику с того же ящика за $days дней (сравнение без пробелов/регистра по
+     * началу ответа — в письме он стоит после приветствия, дальше цитата).
+     */
+    public static function sameAnswerSent(object $question, ?object $batch, string $answer, int $days = 7): bool
+    {
+        $norm = fn ($t) => trim((string) preg_replace('/\s+/u', ' ', mb_strtolower((string) $t)));
+        $head = mb_substr($norm($answer), 0, 120);
+        if (mb_strlen($head) < 20) {
+            return false;
+        }
+
+        return DB::connection('reports')->table('outgoing_replies')
+            ->where('supplier_id', (int) $question->supplier_id)
+            ->when($batch !== null, fn ($w) => $w->where('sender_id', (int) $batch->sender_id))
+            ->where('created_at', '>=', now()->subDays($days))->where('status', '!=', 'failed')
+            ->pluck('body_text')->contains(fn ($b) => str_contains($norm($b), $head));
     }
 
     /** Закрыть вопрос без письма (как silent-close у auto-close-questions). */

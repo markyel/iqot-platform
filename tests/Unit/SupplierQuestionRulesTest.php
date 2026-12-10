@@ -80,6 +80,27 @@ class SupplierQuestionRulesTest extends TestCase
         }
     }
 
+    /** Разбор ответов 09.12.2026: аналог по характеристикам, «оригинал не поставляется», документы, «счёт выставляем?». */
+    public function test_answers_review_dec9(): void
+    {
+        $s = (object) ['organization_legal_address' => ''];
+        $c = (object) ['name' => 'Верхний допконтакт LS AU-4M40 (4НО)', 'article' => 'ACG00C313', 'brand' => 'LS Electric'];
+        $a = fn (string $t) => (string) J::monitoringAnswer(self::q($t), $s, $c);
+
+        $this->assertStringContainsString('аналог по артикулу производителя', $a('Для подбора аналога нужны характеристики доп контактов.'));
+        $this->assertStringContainsString('артикул ACG00C313', $a('По каким параметрам мне подбирать аналог?'));
+        $this->assertStringContainsString('Тогда интересует аналог', $a('На оригинал не могу указать цены, не поставляется товар. Аналог подойдёт?'));
+        $this->assertStringContainsString('и на аналог', $a('Есть разные варианты, оригинал и не оригинал? Вам какой необходим?'));
+        $this->assertStringContainsString('УПД', $a('Уточните, пожалуйста, по документам: какие документы требуются?'));
+
+        $this->assertStringContainsString('счёт попросим', (string) J::followUpAnswer(self::q('Да, будут документы все. Счет выставляем ?')));
+        $this->assertNull(J::followUpAnswer(self::q('Через сколько после выставления счета готовы оплатить?')));
+
+        $this->assertTrue(J::asksItemParameter(self::q('Укажите длину болта и предоставьте реквизиты и контактные данные для подготовки ответа.')));
+        $this->assertFalse(J::asksItemParameter(self::q('Пришлите, пожалуйста, реквизиты и контактные данные.')));
+        $this->assertFalse(J::asksItemParameter(self::q('Пришлите реквизиты, укажите размер партии.')));
+    }
+
     public function test_requisites_card_with_stamp(): void
     {
         $s = (object) ['organization_name' => 'ООО "РЭМ"', 'organization_inn' => '7814013379', 'email' => 'a@b.ru'];
