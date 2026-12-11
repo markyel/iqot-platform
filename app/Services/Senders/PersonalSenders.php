@@ -234,7 +234,11 @@ class PersonalSenders
             if ($cleanOnly && isset($mailru[$cd])) {
                 continue;
             }
-            if (str_starts_with((string) $cand->notes, 'резерв личных ящиков') && !self::hasDkim($cd)) {
+            // Живой домен (спам ≤ порога при достаточном числе отправок) уже доказал доставляемость — DKIM не требуем
+            // (11.12.2026, решение владельца: Beget наши домены не подписывает, stroy-lift.ru со спамом 0% иначе не выдавался).
+            $h = $health[$cd] ?? null;
+            $live = $h !== null && DomainHealth::isLive($h, (float) ($cfg['max_spam_pct'] ?? 3), max(1, (int) ($cfg['min_sent'] ?? 50)));
+            if (str_starts_with((string) $cand->notes, 'резерв личных ящиков') && !$live && !self::hasDkim($cd)) {
                 continue;
             }
             $check = app(RelayHttpMailer::class)->testSmtp([
