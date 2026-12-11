@@ -101,6 +101,23 @@ class SupplierQuestionRulesTest extends TestCase
         $this->assertFalse(J::asksItemParameter(self::q('Пришлите реквизиты, укажите размер партии.')));
     }
 
+    /** Разбор ответов 10.12.2026: «актуален ли заказ / оплата счёта», дата оплаты и резерв, способ получения + количество. */
+    public function test_answers_review_dec10(): void
+    {
+        $this->assertStringContainsString('Решение по закупке пока не принято',
+            (string) J::followUpAnswer(self::q('Подскажите, актуален ли заказ и планируете оплачивать данный счёт?')));
+        $this->assertNull(J::followUpAnswer(self::q('Через сколько после выставления счета готовы оплатить?')));
+
+        $s = (object) ['organization_legal_address' => '420012, г. Казань, ул. Пушкина, д. 1'];
+        $c = (object) ['name' => 'Реле', 'article' => '2961105', 'brand' => ''];
+        $a = fn (string $t) => (string) J::monitoringAnswer(self::q($t), $s, $c);
+        $this->assertStringContainsString('дату оплаты назвать пока не можем', $a('Подскажите дату планируемой оплаты (подтверждение заказа) и нужно ли резервирование?'));
+        $this->assertStringContainsString('Город: Казань', $a('По какому адресу вам удобнее забирать товар?'));
+        $this->assertStringContainsString('Город: Казань', $a('Выберите, пожалуйста, способ получения: самовывоз или доставка ТК.'));
+        $this->assertStringContainsString('цена за 1 шт.', $a('Уточните город и количество.'));
+        $this->assertStringNotContainsString('цена за 1 шт.', $a('В каком городе планируете закупать?'));
+    }
+
     public function test_requisites_card_with_stamp(): void
     {
         $s = (object) ['organization_name' => 'ООО "РЭМ"', 'organization_inn' => '7814013379', 'email' => 'a@b.ru'];
