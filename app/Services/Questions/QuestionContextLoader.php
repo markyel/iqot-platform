@@ -116,6 +116,8 @@ class QuestionContextLoader
                 's.email_style',
                 's.preferred_template_id',
                 's.template_id',
+                's.pool',
+                's.is_personal',
                 'co.name as organization_name',
                 'co.inn as organization_inn',
                 'co.kpp as organization_kpp',

@@ -78,6 +78,7 @@ class ProcessSupplierQuestionJob implements ShouldQueue
                 // письмо, поставщик переспрашивает «сколько метров / какой город» по каждой.
                 $typical = self::requisitesAnswer($question, $sender)
                     ?? (self::isMonitoringBatch($batchId) ? self::monitoringAnswer($question, $sender) : null)
+                    ?? self::phoneAnswer($question, $sender)
                     ?? self::followUpAnswer($question);
                 if ($typical !== null) {
                     if (self::sameAnswerSent($question, $batch, $typical) || self::recentlyRepliedTo($question, $batch, 24)) {
@@ -98,7 +99,8 @@ class ProcessSupplierQuestionJob implements ShouldQueue
             // («просим подготовить КП» на уже присланное КП; «нужен оригинал Otis» по запросу мониторинга).
             // Просьбу реквизитов (часто вместе с другими вопросами) по-прежнему отвечает ИИ, правило реквизитов — после.
             $typical = self::requisitesAnswer($question, $sender ?? (object) ['organization_name' => 'x']) !== null ? null
-                : ((self::isMonitoringBatch($batchId) ? self::monitoringAnswer($question, $sender) : null) ?? self::followUpAnswer($question));
+                : ((self::isMonitoringBatch($batchId) ? self::monitoringAnswer($question, $sender) : null)
+                    ?? self::phoneAnswer($question, $sender) ?? self::followUpAnswer($question));
             if ($typical !== null) {
                 // Тот же ответ по правилу уже ушёл этому поставщику с этого ящика (09.12.2026: ЛифтКомпани дважды
                 // попросил фото, ЭТМ дважды спросил про аналог — дважды ушёл одинаковый текст) — повтор ничего не даёт.
@@ -592,6 +594,26 @@ class ProcessSupplierQuestionJob implements ShouldQueue
         }
 
         return null;
+    }
+
+    /**
+     * «Дайте другой номер / не можем дозвониться» (10.12.2026, #1444: повторили тот же номер). В легенде ящика общего
+     * пула телефон — номер реальной организации, сотрудник вымышленный: другого номера нет, связь — по почте. Личный
+     * ящик клиента (его настоящие контакты) — не трогаем, решает ИИ/заказчик.
+     */
+    public static function phoneAnswer(object $question, ?object $sender): ?string
+    {
+        if ($sender === null || ($sender->pool ?? null) === 'personal' || (int) ($sender->is_personal ?? 0) === 1) {
+            return null;
+        }
+        $text = mb_strtolower((string) ($question->question_text ?? ''));
+        if (!preg_match('/(друг\w*|ин\w*|дополнительн\w*|мобильн\w*|прям\w*)\s+(номер|телефон|контакт)|не\s+(можем|могу|получается|удалось|удаётся|удается)\s+(до\s*звонить|дозвонит\w*|связаться)|не\s+дозвон|(номер|телефон)\w*.{0,30}(не\s+отвеча|не\s+доступ|недоступ|не\s+существ|неверн|не\s+работа|не\s+берут|занят)/u', $text)) {
+            return null;
+        }
+        $email = trim((string) ($sender->email ?? ''));
+
+        return 'Другого номера, к сожалению, нет — удобнее всего держать связь по почте' . ($email !== '' ? " ({$email})" : '')
+            . ': все вопросы по КП можно задать в ответ на это письмо, ответим оперативно.';
     }
 
     /** Тому же поставщику с того же ящика уже отправляли ответ за последние $hours часов. */

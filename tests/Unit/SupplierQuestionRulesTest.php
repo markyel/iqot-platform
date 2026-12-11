@@ -118,6 +118,17 @@ class SupplierQuestionRulesTest extends TestCase
         $this->assertStringNotContainsString('цена за 1 шт.', $a('В каком городе планируете закупать?'));
     }
 
+    /** «Дайте другой номер» (10.12.2026, #1444): другого номера нет, связь по почте; личный ящик клиента — не трогаем. */
+    public function test_phone_answer(): void
+    {
+        $pool = (object) ['pool' => 'main', 'is_personal' => 0, 'email' => 'a@b.ru'];
+        $this->assertStringContainsString('Другого номера', (string) J::phoneAnswer(self::q('Подскажите, пожалуйста, другой номер телефона, по этому не можем дозвониться.'), $pool));
+        $this->assertStringContainsString('a@b.ru', (string) J::phoneAnswer(self::q('Ваш телефон не отвечает, как с вами связаться?'), $pool));
+        $this->assertNotNull(J::phoneAnswer(self::q('Не удалось дозвониться до вас'), $pool));
+        $this->assertNull(J::phoneAnswer(self::q('Укажите ваш номер телефона'), $pool));
+        $this->assertNull(J::phoneAnswer(self::q('Подскажите другой номер телефона'), (object) ['pool' => 'personal', 'is_personal' => 1, 'email' => 'a@b.ru']));
+    }
+
     public function test_requisites_card_with_stamp(): void
     {
         $s = (object) ['organization_name' => 'ООО "РЭМ"', 'organization_inn' => '7814013379', 'email' => 'a@b.ru'];
