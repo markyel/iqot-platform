@@ -351,6 +351,64 @@ class MailboxReplenisher
         return $res;
     }
 
+    /**
+     * Ящики резерва на заданном домене сверх цели (ручной запрос владельца, 11.12.2026: «2 ящика на stroy-lift.ru в
+     * резерв»). Проверки домена — как у пополнения: обслуживает настроенный поставщик, есть MX, не домен гварда Mail.ru
+     * и не домен «ящика на батч», не выше потолка домена (общий пул + резерв).
+     *
+     * @return array{plan:int, created:list<string>, errors:list<string>}
+     */
+    public function addReserve(string $domain, int $count, bool $dryRun = false): array
+    {
+        $d = mb_strtolower(trim($domain));
+        $res = ['plan' => 0, 'created' => [], 'errors' => []];
+        $p = null;
+        foreach ($this->providers as $candidate) {
+            if ($candidate->isConfigured() && $candidate->manages($d)) {
+                $p = $candidate;
+                break;
+            }
+        }
+        $mailru = array_map('mb_strtolower', (array) config('services.email_dispatch.mailru_blocked_sender_domains', []));
+        try {
+            $alias = DB::table('alias_domains')->where('domain', $d)->exists();
+        } catch (\Throwable) {
+            $alias = false;
+        }
+        $why = match (true) {
+            $p === null => 'домен не обслуживает ни один настроенный поставщик',
+            !checkdnsrr($d, 'MX') => 'у домена нет MX',
+            in_array($d, $mailru, true) => 'домен в стоп-листе гварда Mail.ru',
+            $alias => 'домен ветки «ящик на батч»',
+            default => null,
+        };
+        if ($why !== null) {
+            $res['errors'][] = "{$d}: {$why}";
+
+            return $res;
+        }
+        $cfg = (array) config('services.mailbox_replenish', []);
+        $h = DomainHealth::byDomain(max(1, (int) ($cfg['health_days'] ?? 7)))[$d] ?? ['working' => 0, 'disabled' => 0];
+        $occupied = $h['working'] + $h['disabled'] + (self::reserveByDomain()[$d] ?? 0);
+        $room = max(0, max(1, (int) ($cfg['per_domain_max'] ?? 8)) - $occupied);
+        $res['plan'] = min(max(0, $count), $room);
+        if ($res['plan'] < $count) {
+            $res['errors'][] = "{$d}: на домене занято {$occupied}, потолок " . (int) ($cfg['per_domain_max'] ?? 8) . " — можно {$res['plan']}";
+        }
+        if ($dryRun) {
+            return $res;
+        }
+        for ($i = 0; $i < $res['plan']; $i++) {
+            try {
+                $res['created'][] = $this->createReserve($p, $d);
+            } catch (\Throwable $e) {
+                $res['errors'][] = "{$d}: " . $e->getMessage();
+            }
+        }
+
+        return $res;
+    }
+
     private function createReserve(MailboxProvider $provider, string $domain): string
     {
         $taken = [];

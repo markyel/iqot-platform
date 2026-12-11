@@ -8,12 +8,24 @@ use Illuminate\Console\Command;
 /** Резерв ящиков для личных отправителей клиентов (reports.reserved_emails), см. MailboxReplenisher::replenishReserve. */
 class ReplenishReserveMailboxes extends Command
 {
-    protected $signature = 'emails:replenish-reserve {--dry-run}';
+    protected $signature = 'emails:replenish-reserve {--dry-run} {--domain= : завести ящики на этом домене сверх цели} {--count=1}';
 
     protected $description = 'Резерв ящиков для личных отправителей клиентов: пополнить до цели через API поставщиков';
 
     public function handle(MailboxReplenisher $replenisher): int
     {
+        if (($domain = (string) $this->option('domain')) !== '') {
+            $r = $replenisher->addReserve($domain, (int) $this->option('count'), (bool) $this->option('dry-run'));
+            $this->info("План: {$domain} — {$r['plan']}");
+            foreach ($r['created'] as $e) {
+                $this->line("  создан: {$e}");
+            }
+            foreach ($r['errors'] as $e) {
+                $this->error("  {$e}");
+            }
+
+            return self::SUCCESS;
+        }
         if (!config('services.personal_senders.reserve_enabled', true) && !$this->option('dry-run')) {
             $this->warn('Пополнение резерва выключено (EMAILS_PERSONAL_RESERVE_ENABLED=false).');
 
