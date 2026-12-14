@@ -42,6 +42,12 @@ class TaxonomyCandidates
                 DB::table('taxonomy_candidates')->insertOrIgnore(['kind' => $kind, 'norm_key' => $key, 'name' => mb_substr($name, 0, 255),
                     'group_name' => $group ? mb_substr($group, 0, 255) : null, 'first_seen_at' => $now, 'created_at' => $now, 'updated_at' => $now]);
                 $cand = DB::table('taxonomy_candidates')->where('kind', $kind)->where('norm_key', $key)->first(['id']);
+                // Та же запись (категория, позиция) — один раз: категорию мониторинга переклассифицировали на каждую загрузку
+                // позиций (14.12.2026: категория №20 — 39 строк и hits=39 при одной категории).
+                if ($refTable !== null && $refId !== null && DB::table('taxonomy_candidate_items')->where('candidate_id', $cand->id)
+                    ->where('ref_table', $refTable)->where('ref_id', $refId)->exists()) {
+                    continue;
+                }
                 DB::table('taxonomy_candidates')->where('id', $cand->id)->update(['hits' => DB::raw('hits + 1'), 'last_seen_at' => $now, 'updated_at' => $now]);
                 DB::table('taxonomy_candidate_items')->insert([
                     'candidate_id' => $cand->id, 'source' => $source, 'ref_table' => $refTable, 'ref_id' => $refId,

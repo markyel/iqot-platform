@@ -11,6 +11,7 @@ use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
@@ -55,6 +56,13 @@ class ClassifyMonitoringCategoriesJob implements ShouldQueue
                 continue;
             }
             $mapping = $this->mapping((int) $categoryId);
+            // Категория, под которую в таксономии нет типа, ждёт недельного обзора (taxonomy:review): не спрашиваем ИИ
+            // заново на каждую загрузку позиций (14.12.2026: категория №20 — 39 вызовов за 6 дней). Новый тип
+            // (taxonomy:apply) пишет ручное соответствие — оно берётся выше, без ожидания.
+            $noFit = "monitoring:category:nofit:{$categoryId}";
+            if ($mapping === null && Cache::has($noFit)) {
+                continue;
+            }
             if ($mapping === null) {
                 if (!$governor->hasLlmBudget()) {
                     Log::info('ClassifyMonitoringCategoriesJob: LLM budget exhausted, postponed', ['program_id' => $this->programId]);
@@ -66,6 +74,9 @@ class ClassifyMonitoringCategoriesJob implements ShouldQueue
                 $governor->record('llm_call', 1, 0.0);
             }
             if ($mapping === null || empty($mapping['product_type_id'])) {
+                // Нет подходящего типа — до обзора (неделя); сбой ИИ (null) — повтор через сутки.
+                Cache::put($noFit, 1, $mapping === null ? now()->addDay() : now()->addDays(7));
+
                 continue;
             }
             DB::table('mp_products as p')->join('program_items as pi', 'pi.product_id', '=', 'p.id')
