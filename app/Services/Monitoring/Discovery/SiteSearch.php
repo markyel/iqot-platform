@@ -75,7 +75,7 @@ class SiteSearch
         $disallowed = [];
         foreach ($templates as $tpl) {
             // robots.txt соблюдаем (решение владельца): /search/ у Bitrix часто закрыт.
-            if ($this->respectRobots && !$this->fetcher->robotsAllow($this->url($site, $tpl, 'test'), $channel['proxy'])) {
+            if ($this->respectRobots && !$this->fetcher->robotsAllow($this->url($site, $tpl, 'test'), $channel)) {
                 $disallowed[] = $tpl;
                 continue;
             }

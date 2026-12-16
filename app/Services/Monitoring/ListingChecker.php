@@ -55,7 +55,7 @@ class ListingChecker
             new ListingIdentityVerifier(),
             app(MonitoringGovernor::class),
             LlmPriceExtractor::make(),
-            config('monitoring.fetch.headless') ? HeadlessPageRenderer::fromConfig() : null,
+            config('monitoring.fetch.headless') ? HeadlessPageRenderer::fromConfig((string) config('monitoring.user_agent')) : null,
             keyAttrs: KeyAttributeExtractor::make(),
         );
     }
@@ -79,7 +79,8 @@ class ListingChecker
             return $this->result('blocked', null, null, 'domain policy');
         }
         if ($site->isBlocked()) {
-            $listing->forceFill(['status' => MpListing::STATUS_BLOCKED, 'next_check_at' => $site->blocked_until])->save();
+            // Статус не трогаем: «blocked» диспетчер обратно не берёт, и страница терялась после снятия паузы сайта.
+            $listing->forceFill(['next_check_at' => $site->blocked_until])->save();
 
             return $this->result('blocked', null, null, 'site blocked until ' . $site->blocked_until);
         }
@@ -118,6 +119,11 @@ class ListingChecker
 
         if ($res->deferred()) {
             return $this->result('deferred', null, null, 'domain slot busy') + ['retry_after_ms' => $res->retryAfterMs];
+        }
+        if ($res->siteLimit) {
+            $listing->forceFill(['next_check_at' => now()->addDay()->startOfDay()->addMinutes(random_int(60, 900))])->save();
+
+            return $this->result('quota', null, null, 'site daily limit');
         }
         $this->governor->record('fetch_http', 1, 0.0);
         // Отказал сам прокси (не сайт) — канал «down», проверка повторится через минуту

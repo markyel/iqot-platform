@@ -6,6 +6,7 @@ use App\Models\Monitoring\MpSite;
 use App\Services\Analysis\HeadlessPageRenderer;
 use App\Services\Monitoring\Web\EgressPool;
 use App\Services\Monitoring\Web\PageFetcher;
+use App\Services\Monitoring\Web\SiteGuard;
 use App\Support\Monitoring\DomainPolicy;
 use App\Support\Monitoring\UrlCanonicalizer;
 use Illuminate\Support\Facades\DB;
@@ -29,7 +30,7 @@ class CatalogCrawler
 
     public static function make(): self
     {
-        return new self(app(PageFetcher::class), app(HeadlessPageRenderer::class));
+        return new self(app(PageFetcher::class), HeadlessPageRenderer::fromConfig((string) config('monitoring.user_agent')));
     }
 
     /**
@@ -255,15 +256,17 @@ class CatalogCrawler
     private function fetchHtml(MpSite $site, string $url, ?array $channel): ?string
     {
         if ($site->fetch_mode === 'headless' && $this->headless !== null) {
-            if (!$this->fetcher->robotsAllow($url, $channel['proxy'] ?? null)) {
+            $domain = $site->domain;
+            if (SiteGuard::left($domain, true) <= 0 || !$this->fetcher->robotsAllow($url, $channel)) {
                 return null;
             }
-            usleep(max(1500, (int) $site->rate_limit_ms) * 1000);
+            usleep($this->fetcher->intervalMs($url, max(1500, (int) $site->rate_limit_ms), $channel) * 1000);
+            SiteGuard::hit($domain, true);
 
             return $this->headless->renderHtml($url, $channel['proxy'] ?? null);
         }
         for ($i = 0; $i < 20; $i++) {
-            $res = $this->fetcher->fetch($url, ['egress' => $channel, 'rate_ms' => max(1000, (int) $site->rate_limit_ms), 'max_bytes' => 3_000_000]);
+            $res = $this->fetcher->fetch($url, ['egress' => $channel, 'rate_ms' => max(1000, (int) $site->rate_limit_ms), 'max_bytes' => 3_000_000, 'index' => true]);
             if (!$res->deferred()) {
                 return $res->ok() && $res->isHtml() ? $res->body : null;
             }

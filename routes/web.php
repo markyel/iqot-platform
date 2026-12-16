@@ -22,6 +22,7 @@ Route::get('/set-password/{token}', [LandingController::class, 'showSetPassword'
 Route::post('/set-password', [LandingController::class, 'storePassword'])->name('set-password.store');
 Route::get('/privacy', [LandingController::class, 'privacy'])->name('privacy');
 Route::get('/terms', [LandingController::class, 'terms'])->name('terms');
+Route::get('/bot', [LandingController::class, 'bot'])->name('bot');
 Route::get('/contract', [LandingController::class, 'contract'])->name('contract');
 Route::get('/pricing', [LandingController::class, 'pricing'])->name('pricing');
 Route::get('/why-it-works', [LandingController::class, 'whyItWorks'])->name('why-it-works');

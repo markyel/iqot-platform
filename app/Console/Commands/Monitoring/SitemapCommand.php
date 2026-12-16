@@ -40,6 +40,11 @@ class SitemapCommand extends Command
 
             return self::SUCCESS;
         }
+        if ($this->option('all') && $this->argument('action') === 'index' && !config('monitoring.index.enabled', true)) {
+            $this->warn('Индексация каталогов на паузе (MONITORING_INDEX_ENABLED=false).');
+
+            return self::SUCCESS;
+        }
         $domains = $this->domains();
         if ($domains === []) {
             $this->error('Нет доменов: --domain=… или --ce=<csv>');

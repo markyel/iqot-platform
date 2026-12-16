@@ -32,9 +32,9 @@ class HeadlessPageRenderer
 
     /**
      * Собирает рендерер из конфига services.email_analysis (те же значения, что
-     * использует боевой AnalyzeSupplierReplyJob).
+     * использует боевой AnalyzeSupplierReplyJob). $userAgent — своё имя робота (мониторинг цен).
      */
-    public static function fromConfig(): self
+    public static function fromConfig(?string $userAgent = null): self
     {
         $ec = config('services.email_analysis', []);
 
@@ -42,7 +42,7 @@ class HeadlessPageRenderer
             (string) ($ec['headless_chrome_path'] ?? '/usr/bin/google-chrome-stable'),
             (string) ($ec['headless_home'] ?? ''),
             (int) ($ec['headless_timeout'] ?? 30),
-            (string) ($ec['user_agent'] ?? ''),
+            $userAgent ?? (string) ($ec['user_agent'] ?? ''),
         );
     }
 

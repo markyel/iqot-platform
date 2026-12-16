@@ -79,7 +79,8 @@ class EgressStatus extends Command
             if ($pool->get($banned) !== null) {
                 $pool->markBanned($banned, $site->domain, 'pre-pool: ' . $site->blocked_reason);
             }
-            $next = $pool->pick($site->domain);
+            // Сайт закрыл доступ — с другого адреса не заходим (max_bans_per_site = 1, 16.12.2026).
+            $next = $pool->exhaustedFor($site->domain) ? null : $pool->pick($site->domain);
             if ($next === null) {
                 continue;
             }

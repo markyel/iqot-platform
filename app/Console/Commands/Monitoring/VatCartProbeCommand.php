@@ -61,10 +61,20 @@ class VatCartProbeCommand extends Command
             ->orderByDesc('observed_at')->limit(2)->get(['url', 'price']);
         $channel = $pool->pick($site->domain, $site->egress);
         $last = 'нет карточек с ценой';
+        if ($channel === null || $pool->exhaustedFor($site->domain)) {
+            return [null, 'сайт закрыл доступ'];
+        }
+        // Корзина закрыта в robots.txt — пробу не делаем (16.12.2026).
+        $fetcher = app(\App\Services\Monitoring\Web\PageFetcher::class);
+        foreach (['/cart/', '/basket/', '/personal/cart/', '/checkout/cart/'] as $path) {
+            if (!$fetcher->robotsAllow('https://' . $site->domain . $path, $channel)) {
+                return [null, 'корзина закрыта в robots.txt (' . $path . ')'];
+            }
+        }
         foreach ($rows as $r) {
             $home = storage_path('app/headless');
             $p = new Process(['node', base_path('deploy/monitoring/cart-vat-probe.cjs'), $r->url, (string) ($channel['proxy'] ?? ''), (string) $r->price],
-                base_path(), ['HOME' => $home, 'CHROME_PATH' => (string) config('services.email_analysis.headless_chrome_path', '/usr/bin/google-chrome-stable')]);
+                base_path(), ['HOME' => $home, 'MONITORING_UA' => (string) config('monitoring.user_agent'), 'CHROME_PATH' => (string) config('services.email_analysis.headless_chrome_path', '/usr/bin/google-chrome-stable')]);
             $p->setTimeout(120);
             try {
                 $p->run();

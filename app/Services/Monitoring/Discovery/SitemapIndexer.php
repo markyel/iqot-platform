@@ -46,7 +46,7 @@ class SitemapIndexer
 
     /**
      * @return array{status: string, files: int, pages: int, error?: string}
-     *   status: ok | partial | empty | too_big | banned
+     *   status: ok | partial | empty | too_big | banned | robots_unavailable
      */
     public function index(MpSite $site, int $maxFiles = 80, int $maxPages = self::MAX_PAGES): array
     {
@@ -57,7 +57,11 @@ class SitemapIndexer
         $started = now();
         $origin = 'https://' . $site->domain;
         // robots.txt — один раз на прогон: и корни sitemap, и фильтр запрещённых адресов.
-        $robots = $this->fetcher->robotsFor($origin, $channel['proxy']);
+        $entry = $this->fetcher->robotsEntry($origin, $channel);
+        if ($entry['state'] !== 'ok') {
+            return ['status' => 'robots_unavailable', 'files' => 0, 'pages' => 0];
+        }
+        $robots = $entry['robots'];
         $queue = $site->sitemap_url ? [$site->sitemap_url] : ($robots?->sitemaps() ?: [$origin . '/sitemap.xml']);
         $root = $queue[0];
 
@@ -131,7 +135,7 @@ class SitemapIndexer
     {
         for ($attempt = 0; $attempt < 30; $attempt++) {
             $res = $this->fetcher->fetch($url, [
-                'egress' => $channel, 'rate_ms' => $rateMs, 'respect_robots' => false,
+                'egress' => $channel, 'rate_ms' => $rateMs, 'respect_robots' => false, 'site_limit' => false,
                 'timeout' => 60, 'max_bytes' => 60_000_000,
             ]);
             if ($res->deferred()) {

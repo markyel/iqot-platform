@@ -77,14 +77,14 @@ class IndexSitePagesJob implements ShouldQueue
     {
         // Сайты, открывающиеся только браузером (snab-lift отдаёт HTTP-заглушку без названия), — рендер Chrome,
         // как у проверок цен; своя квота fetch_index_headless (26.11.2026).
-        $headless = config('monitoring.fetch.headless') ? HeadlessPageRenderer::fromConfig() : null;
+        $headless = config('monitoring.fetch.headless') ? HeadlessPageRenderer::fromConfig((string) config('monitoring.user_agent')) : null;
         $started = time();
         $site = MpSite::find($this->siteId);
         $pool = EgressPool::make();
         $done = [];
         $continue = false; // остановились только по времени — остаток продолжит следующая задача
         try {
-            if (!$site || $site->isBlocked()) {
+            if (!config('monitoring.index.enabled', true) || !$site || $site->isBlocked()) {
                 return;
             }
             $pages = DB::table('mp_site_pages')->whereIn('id', $this->pageIds)->get(['id', 'url']);
@@ -105,7 +105,7 @@ class IndexSitePagesJob implements ShouldQueue
                 }
                 $res = null;
                 while (time() - $started <= self::TIME_BUDGET) {
-                    $res = $fetcher->fetch($url, ['egress' => $channel, 'rate_ms' => (int) $site->rate_limit_ms, 'max_bytes' => 800_000]);
+                    $res = $fetcher->fetch($url, ['egress' => $channel, 'rate_ms' => (int) $site->rate_limit_ms, 'max_bytes' => 800_000, 'index' => true]);
                     if (!$res->deferred()) {
                         break;
                     }
@@ -114,6 +114,9 @@ class IndexSitePagesJob implements ShouldQueue
                 if ($res === null || $res->deferred()) {
                     $continue = true; // слот домена занят до конца бюджета — продолжит следующая задача
                     break;
+                }
+                if ($res->siteLimit) {
+                    break; // дневной предел сайта — остаток возьмёт диспетчер завтра
                 }
                 $governor->record('fetch_index', 1, 0.0);
                 if ($res->proxyFailed) {
@@ -127,6 +130,17 @@ class IndexSitePagesJob implements ShouldQueue
                 }
                 if ($res->status === 429) {
                     $site->forceFill(['rate_limit_ms' => min(60000, max((int) $site->rate_limit_ms, 1000) * 2)])->save();
+                    break;
+                }
+
+                // Обрыв, 5xx, нет robots.txt — порцию бросаем, а не идём к следующей странице (серию отказов считает SiteGuard).
+                if ($res->error !== null && !$res->blockedByRobots) {
+                    break;
+                }
+                if ($res->status >= 500) {
+                    // Саму страницу отмечаем: вечная 500 на одном адресе не должна держать очередь сайта.
+                    DB::table('mp_site_pages')->where('id', $page->id)->update(['fetched_at' => now(), 'http_status' => $res->status, 'index_queued_at' => null]);
+                    $done[] = $page->id;
                     break;
                 }
 

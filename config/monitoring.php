@@ -12,8 +12,9 @@ return [
     // к другой позиции. Пересчёт в refresh-coverage; выключить — false (скрытые пары останутся как есть).
     'item_affinity' => (bool) env('MONITORING_ITEM_AFFINITY', true),
 
-    // Решение владельца (2026-10-14): вежливый обход (robots.txt, лимит на домен) с UA браузера.
-    'user_agent' => env('MONITORING_UA', env('EMAILS_ANALYZE_UA', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0.0.0 Safari/537.36')),
+    // Робот представляется своим именем, со страницей контактов (решение владельца 16.12.2026, после жалобы сайта
+    // хостеру; до этого — UA браузера). В robots.txt на него действует группа IQOTBot, иначе «*».
+    'user_agent' => env('MONITORING_UA', 'Mozilla/5.0 (compatible; IQOTBot/1.0; +https://iqot.ru/bot)'),
 
     'fetch' => [
         'timeout' => (int) env('MONITORING_FETCH_TIMEOUT', 20),
@@ -26,6 +27,12 @@ return [
         // Текста меньше порога → вероятная JS-заглушка → headless-фолбэк.
         'http_min_chars' => 300,
         'block_days' => 7,
+        // Предел страниц с одного сайта в сутки (МСК), все виды обхода; 0 — без предела. Индексации — своя доля, index.site_per_day.
+        'site_per_day' => (int) env('MONITORING_SITE_PER_DAY', 500),
+        // Сайт подряд не отвечает → остановка на down_days (по нарастающей), см. SiteGuard.
+        'down_after_fails' => 5,
+        'down_after_minutes' => 10,
+        'down_days' => [1, 3, 7, 30],
         'headless' => (bool) env('MONITORING_HEADLESS', true),
     ],
 
@@ -39,7 +46,8 @@ return [
         'ban_hours' => (int) env('MONITORING_EGRESS_BAN_HOURS', 72),
         // Забанил столько каналов → сайт блокируется целиком (антибот против IP дата-центров:
         // перебор IP бесполезен и светит резервные каналы). 0 — перебирать все.
-        'max_bans_per_site' => (int) env('MONITORING_EGRESS_MAX_BANS_PER_SITE', 2),
+        // 1 (решение владельца 16.12.2026): сайт закрыл нам доступ — с другого адреса не заходим.
+        'max_bans_per_site' => (int) env('MONITORING_EGRESS_MAX_BANS_PER_SITE', 1),
         // Отказ самого прокси — канал в хвост очереди на столько секунд (0 — выкл.).
         'down_seconds' => (int) env('MONITORING_EGRESS_DOWN_SECONDS', 300),
     ],
@@ -104,6 +112,9 @@ return [
     // их страницы обновляются раз в leader_refresh_days и идут первыми, остальные — раз в refresh_days на остаток
     // квоты. Страницы, загруженные до того, как индекс начал сохранять цену (price_since), у лидеров перегружаются.
     'index' => [
+        // Выключатель индексации: обход страниц каталога, sitemap --all, catalog-crawl --auto. Проверки цен не зависят.
+        'enabled' => (bool) env('MONITORING_INDEX_ENABLED', true),
+        'site_per_day' => (int) env('MONITORING_INDEX_SITE_PER_DAY', 300),
         'leader_min_priced' => (int) env('MONITORING_INDEX_LEADER_MIN_PRICED', 30),
         'leader_refresh_days' => (int) env('MONITORING_INDEX_LEADER_REFRESH_DAYS', 7),
         'refresh_days' => (int) env('MONITORING_INDEX_REFRESH_DAYS', 30),

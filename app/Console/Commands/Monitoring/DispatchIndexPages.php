@@ -3,6 +3,7 @@
 namespace App\Console\Commands\Monitoring;
 
 use App\Jobs\Monitoring\IndexSitePagesJob;
+use App\Services\Monitoring\Web\SiteGuard;
 use App\Support\Monitoring\MonitoringSettings;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
@@ -28,6 +29,11 @@ class DispatchIndexPages extends Command
     {
         if (!$this->option('force') && !config('monitoring.enabled')) {
             $this->warn('monitoring:index-pages выключен (MONITORING_ENABLED=false). --force для ручного запуска.');
+
+            return self::SUCCESS;
+        }
+        if (!config('monitoring.index.enabled', true)) {
+            $this->warn('Индексация каталогов на паузе (MONITORING_INDEX_ENABLED=false).');
 
             return self::SUCCESS;
         }
@@ -74,6 +80,10 @@ class DispatchIndexPages extends Command
                 $leadersWorking = $leadersWorking || $leader;
                 continue;
             }
+            $siteLeft = SiteGuard::left((string) $site->domain, true);
+            if ($siteLeft <= 0) {
+                continue; // дневной предел сайта выбран
+            }
             $ids = DB::table('mp_site_pages as p')
                 ->where('p.site_id', $site->id)
                 ->where(fn ($q) => $q->whereNull('p.fetched_at')
@@ -82,7 +92,7 @@ class DispatchIndexPages extends Command
                     ->when($leader, fn ($q) => $q->orWhere(fn ($q) => $q->whereNull('p.price')->where('p.fetched_at', '<', $priceSince))))
                 ->whereNotExists(fn ($q) => $q->from('mp_listings as l')->whereColumn('l.url_hash', 'p.url_hash'))
                 ->orderByRaw('p.fetched_at IS NOT NULL, p.fetched_at, p.id')
-                ->limit(min($chunk, $budget))->pluck('p.id')->all();
+                ->limit(min($chunk, $budget, $siteLeft))->pluck('p.id')->all();
             if ($ids === []) {
                 continue;
             }

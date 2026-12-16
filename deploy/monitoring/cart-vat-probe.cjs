@@ -4,7 +4,7 @@
 // Запуск: node cart-vat-probe.cjs <url> [proxy]  → JSON {clicked, cart_url, cart_text, error}
 const puppeteer = require('puppeteer');
 
-const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+const UA = process.env.MONITORING_UA || 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 (async () => {

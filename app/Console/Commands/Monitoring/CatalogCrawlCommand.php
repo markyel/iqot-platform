@@ -21,8 +21,8 @@ class CatalogCrawlCommand extends Command
 
     public function handle(): int
     {
-        if ($this->option('auto') && !config('monitoring.enabled')) {
-            $this->warn('Мониторинг выключен (MONITORING_ENABLED=false).');
+        if ($this->option('auto') && (!config('monitoring.enabled') || !config('monitoring.index.enabled', true))) {
+            $this->warn('Выключено (MONITORING_ENABLED или MONITORING_INDEX_ENABLED = false).');
 
             return self::SUCCESS;
         }

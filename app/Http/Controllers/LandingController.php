@@ -124,6 +124,12 @@ class LandingController extends Controller
         return back()->with('success', 'Спасибо! Ваша заявка принята.');
     }
 
+    /** Страница робота мониторинга цен IQOTBot — адрес из его User-Agent. */
+    public function bot(): View
+    {
+        return view('landing.bot');
+    }
+
     /**
      * Политика конфиденциальности
      */

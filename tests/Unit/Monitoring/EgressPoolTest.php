@@ -67,8 +67,17 @@ class EgressPoolTest extends TestCase
         $this->assertNull($pool->pick('lift-snab.ru'));
     }
 
+    /** Сайт закрыл доступ одному каналу — с другого адреса не заходим (решение владельца 16.12.2026). */
+    public function test_one_ban_stops_the_site_by_default(): void
+    {
+        $pool = $this->pool();
+        $pool->markBanned('direct', 'exvator.ru', 'HTTP 403');
+        $this->assertTrue($pool->exhaustedFor('exvator.ru'));
+    }
+
     public function test_site_banning_two_channels_is_exhausted(): void
     {
+        config(['monitoring.egress.max_bans_per_site' => 2]);
         $pool = $this->pool();
         $pool->markBanned('relay2', 'exvator.ru', 'captcha');
         $this->assertFalse($pool->exhaustedFor('exvator.ru'));

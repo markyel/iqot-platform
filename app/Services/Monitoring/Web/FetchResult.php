@@ -23,6 +23,8 @@ final class FetchResult
         // коннект к прокси, CONNECT-туннель, ACL-отказ прокси.
         public readonly ?string $egress = null,
         public readonly bool $proxyFailed = false,
+        // Дневной предел страниц с сайта выбран (SiteGuard) — запроса не было, повторить завтра.
+        public readonly bool $siteLimit = false,
     ) {
     }
 
@@ -49,6 +51,11 @@ final class FetchResult
     public static function failed(string $url, string $error, int $status = 0, bool $robots = false, ?string $egress = null, bool $proxyFailed = false): self
     {
         return new self($url, $url, $status, '', null, [], $error, $robots, egress: $egress, proxyFailed: $proxyFailed);
+    }
+
+    public static function siteLimit(string $url): self
+    {
+        return new self($url, $url, 0, '', null, [], 'site daily limit', siteLimit: true);
     }
 
     public static function deferredFor(string $url, int $retryAfterMs): self

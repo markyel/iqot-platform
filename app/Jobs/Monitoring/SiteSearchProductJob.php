@@ -80,6 +80,9 @@ class SiteSearchProductJob implements ShouldQueue
 
             return;
         }
+        if ($res->siteLimit) {
+            return; // дневной предел сайта — следующий прогон поиска поставит снова
+        }
         $governor->record('fetch_http', 1, 0.0);
         if ($res->proxyFailed) {
             $pool->markDown($channel['name'], (string) $res->error);
