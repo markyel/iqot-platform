@@ -2,9 +2,10 @@
 
 namespace Tests\Unit;
 
-use App\Services\Generate\CampaignTokenGenerator;
 use App\Services\Generate\HumanLetter;
 use App\Services\Generate\HumanManner;
+use App\Services\Generate\HumanNumber;
+use App\Services\Senders\IncomingEmailRouter;
 use Tests\TestCase;
 
 class HumanLetterTest extends TestCase
@@ -64,13 +65,37 @@ class HumanLetterTest extends TestCase
         $this->assertSame(1, substr_count($l['text'], 'https://lift.ru/c'));
     }
 
-    public function test_numbers_are_long_enough_and_never_plain_digits(): void
+    public function test_each_mailbox_has_its_own_numbering(): void
     {
-        for ($s = 0; $s < 5; $s++) {
-            $n = CampaignTokenGenerator::humanNumber($s);
-            $this->assertGreaterThanOrEqual(5, strlen($n));
-            $this->assertDoesNotMatchRegularExpression('/^\d+$/', $n);
+        $date = \Illuminate\Support\Carbon::parse('2026-12-17 10:00');
+        $shapes = $first = [];
+        for ($id = 1; $id <= 120; $id++) {
+            $s = ['id' => $id, 'sender_full_name' => ['Иванов Пётр Сергеевич', 'Белова Анна Игоревна', 'Отдел закупок'][$id % 3], 'organization_name' => ['ООО Ромашка', 'АО "Дом Сервис"', null][$id % 3]];
+            $a = HumanNumber::format($s, 0, 1, $date);
+            $b = HumanNumber::format($s, 1, 2, $date);
+            $this->assertNotSame($a, $b);
+            $this->assertGreaterThanOrEqual(5, strlen($a), $a);
+            $this->assertMatchesRegularExpression('/^[А-ЯЁ\d\/.-]+$/u', $a);
+            $this->assertDoesNotMatchRegularExpression('/^\d+$/', $a);
+            $first[$a] = true;
+            $shape = preg_replace('/\d/', '9', $a);
+            $shapes[$shape] = ($shapes[$shape] ?? 0) + 1;
         }
+        $this->assertGreaterThan(110, count($first));
+        $this->assertGreaterThan(50, count($shapes));
+        $this->assertLessThanOrEqual(10, max($shapes));
+    }
+
+    public function test_number_is_found_only_as_a_whole(): void
+    {
+        $f = [IncomingEmailRouter::class, 'mentionsNumber'];
+        $this->assertTrue($f('Re: Заявка №214/26 замок', '214/26'));
+        $this->assertTrue($f('по заявке СН-214.', 'СН-214'));
+        $this->assertTrue($f('Re: Запрос 17.12/3 ', '17.12/3'));
+        $this->assertFalse($f('тел. 495 214-26-35', '214-26'));
+        $this->assertFalse($f('заявка 1214/26', '214/26'));
+        $this->assertFalse($f('заявка 17.12/31', '17.12/3'));
+        $this->assertTrue($f('Ref: A7434-882233', 'A7434')); // прежняя метка с суффиксом поставщика
     }
 
     public function test_style_decision(): void

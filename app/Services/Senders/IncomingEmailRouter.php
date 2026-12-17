@@ -254,12 +254,26 @@ class IncomingEmailRouter
 
         foreach ($batches as $batch) {
             $token = (string) $batch->tracking_token;
-            if (strlen($token) >= 5 && str_contains($haystack, $token)) {
+            if (strlen($token) >= 5 && self::mentionsNumber($haystack, $token)) {
                 return (int) $batch->id;
             }
         }
 
         return null;
+    }
+
+    /**
+     * Есть ли в тексте наш номер. Прежние метки (с латинской буквой) — как подстрока: за ними шёл суффикс поставщика.
+     * Номер из журнала ящика (HumanNumber) — только целиком: «214/26» не должно найтись в «1214/26» или «214/261», а
+     * «214-26» — в телефоне «214-26-35».
+     */
+    public static function mentionsNumber(string $text, string $number): bool
+    {
+        if (preg_match('/[A-Za-z]/', $number)) {
+            return str_contains($text, $number);
+        }
+
+        return preg_match('/(?<![\p{L}\d])(?<!\d[-\/.])' . preg_quote($number, '/') . '(?![\p{L}\d]|[-\/.]\d)/iu', $text) === 1;
     }
 
     /**
@@ -735,7 +749,8 @@ class IncomingEmailRouter
         // за отсечку и письмо падало в no_token, хотя токен в нём есть. Ищем в ОЧИЩЕННОМ
         // тексте (в разы короче сырого HTML) и с бо́льшим запасом окна.
         $htmlText = $email->bodyHtml !== ''
-            ? trim((string) preg_replace('/\s+/u', ' ', strip_tags($email->bodyHtml)))
+            // Пробел перед тегом: без него соседние строки слипались («…1712/3» + «8 (861)…»).
+            ? trim((string) preg_replace('/\s+/u', ' ', strip_tags(str_replace('<', ' <', $email->bodyHtml))))
             : '';
 
         return $email->subject

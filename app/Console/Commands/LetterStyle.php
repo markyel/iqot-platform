@@ -3,9 +3,8 @@
 namespace App\Console\Commands;
 
 use App\Services\Generate\CampaignSenderAssigner;
-use App\Services\Generate\CampaignTokenGenerator;
 use App\Services\Generate\HumanLetter;
-use App\Services\Generate\HumanManner;
+use App\Services\Generate\HumanNumber;
 use Illuminate\Console\Command;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -160,8 +159,7 @@ class LetterStyle extends Command
         $out = [];
         foreach ($items as $i => $item) {
             $sender = $assigner->fullSender((int) $senders[$i % count($senders)]);
-            $m = new HumanManner((int) $sender['id']);
-            $letter = HumanLetter::compose($sender, [$item], CampaignTokenGenerator::humanNumber($m->numberStyle()), md5((string) $item['name']));
+            $letter = HumanLetter::compose($sender, [$item], HumanNumber::next($sender), md5((string) $item['name']));
             $out[] = ['from' => (string) $sender['email']] + $letter;
             if (!$this->option('json')) {
                 $this->line("<info>── {$sender['email']}</info>\nТема: {$letter['subject']}\n{$letter['text']}\n");

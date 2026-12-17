@@ -40,13 +40,21 @@ class CampaignTokenGenerator
     {
         $styleKey = (int) ($batch->sender['token_template_id'] ?? ($batch->sender['id'] ?? 0));
         $style = $styleKey % 6;
-        $human = HumanLetter::usesFor($batch->sender ?? [], $batch->isCustomerRequest)
-            ? (new HumanManner((int) ($batch->sender['id'] ?? 0)))->numberStyle() : null;
-        $make = fn (): string => $human !== null ? self::humanNumber($human) : $this->makeToken($style);
+        if (HumanLetter::usesFor($batch->sender ?? [], $batch->isCustomerRequest)) {
+            // Свой журнал ящика: номер должен быть новым только для него (ответы ищем среди писем этого же ящика).
+            $senderId = (int) ($batch->sender['id'] ?? 0);
+            $shift = 0;
+            do {
+                $token = HumanNumber::next($batch->sender, $shift++);
+            } while ($shift < 50 && $this->exists($token, $senderId));
+            $batch->trackingToken = $token;
 
-        $token = $make();
+            return $token;
+        }
+
+        $token = $this->makeToken($style);
         for ($i = 0; $i < 10 && $this->exists($token); $i++) {
-            $token = $make();
+            $token = $this->makeToken($style);
         }
 
         $batch->trackingToken = $token;
@@ -73,30 +81,14 @@ class CampaignTokenGenerator
     }
 
     /**
-     * Номер, как в журнале снабженца: «1712/341», «СН-4127», «4127/26». Со знаком внутри — голое число совпало бы с
-     * куском телефона или ИНН в подписи поставщика. Длина постоянна, чтобы один номер не был началом другого.
-     */
-    public static function humanNumber(int $style): string
-    {
-        $now = now('Europe/Moscow');
-
-        return match ($style) {
-            0 => $now->format('dm') . '/' . random_int(101, 989),
-            1 => 'СН-' . random_int(1012, 9879),
-            2 => random_int(1012, 9879) . '/' . $now->format('y'),
-            3 => 'З-' . random_int(10120, 98790),
-            default => $now->format('y') . '/' . random_int(1012, 9879),
-        };
-    }
-
-    /**
      * Занят ли токен среди батчей за последние 90 дней (окно матчинга — 60 дней,
      * берём с запасом). Substring-коллизий на 5 символах с буквой практически нет.
      */
-    private function exists(string $token): bool
+    private function exists(string $token, ?int $senderId = null): bool
     {
         return DB::connection(self::CONN)->table('email_batches')
             ->where('tracking_token', $token)
+            ->when($senderId, fn ($q) => $q->where('sender_id', $senderId))
             ->where('created_at', '>=', now()->subDays(90))
             ->exists();
     }

@@ -123,11 +123,10 @@ final class HumanManner
     /** Тема; {n} — номер, {item} — короткое название. */
     public function subjectForm(): string
     {
-        return $this->habit('subject', [
-            'Запрос {n}' => 10, 'Заявка {n}' => 9, 'Запрос цены {n}' => 7, 'Запрос КП {n}' => 5,
-            '{item}, запрос {n}' => 14, '{item} ({n})' => 12, 'Запрос {n} {item}' => 10, 'Заявка {n} {item}' => 9,
-            '{item} заявка {n}' => 8, '{item} - цена? ({n})' => 6, 'Запрос: {item} ({n})' => 10,
-        ]);
+        return $this->words($this->habit('subject', [
+            '{Nom} {n}' => 19, 'Запрос цены {n}' => 7, 'Запрос КП {n}' => 5, '{item}, {nom} {n}' => 14, '{item} ({n})' => 12,
+            '{Nom} {n} {item}' => 19, '{item} {nom} {n}' => 8, '{item} - цена? ({n})' => 6, 'Запрос: {item} ({n})' => 10,
+        ]));
     }
 
     /** Тема ветки «ящик на батч»: без номера. */
@@ -146,10 +145,42 @@ final class HumanManner
         return $this->habit('sign_phone', [1 => 50, 0 => 50]) === 1;
     }
 
-    /** Вид номера запроса (см. CampaignTokenGenerator): у каждого ящика свой, похож на номер из журнала снабженца. */
-    public function numberStyle(): int
+    /** Ящик называет это либо запросом, либо заявкой — в теме и в тексте одинаково. */
+    public function words(string $text): string
     {
-        return $this->habit('number_style', [0 => 30, 1 => 20, 2 => 20, 3 => 15, 4 => 15]);
+        $w = $this->habit('word', ['запрос' => 50, 'заявка' => 50]) === 'запрос'
+            ? ['{nom}' => 'запрос', '{Nom}' => 'Запрос', '{dat}' => 'запросу', '{our}' => 'наш запрос', '{Our}' => 'Наш запрос', 'нашей {dat}' => 'нашему запросу']
+            : ['{nom}' => 'заявка', '{Nom}' => 'Заявка', '{dat}' => 'заявке', '{our}' => 'наша заявка', '{Our}' => 'Наша заявка', 'нашей {dat}' => 'нашей заявке'];
+
+        return strtr($text, $w);
+    }
+
+    /** Знак перед номером. */
+    public function numberSign(): string
+    {
+        return $this->habit('number_sign', ['' => 60, '№ ' => 22, '№' => 18]);
+    }
+
+    /** @param array<string,int> $forms */
+    public function number(array $forms): string
+    {
+        return $this->habit('number_form', $forms);
+    }
+
+    /** @param array<string,int> $letters */
+    public function numberLetters(array $letters): string
+    {
+        return $this->habit('number_letters', $letters);
+    }
+
+    public function pick(string $key, array $values): mixed
+    {
+        return $values[$this->hash($key) % count($values)];
+    }
+
+    public function between(string $key, int $min, int $max): int
+    {
+        return $min + $this->hash($key) % ($max - $min + 1);
     }
 
     // ── Фразы: у ящика свои 4 из набора, внутри письма — одна из них ────────
@@ -165,10 +196,10 @@ final class HumanManner
 
     /** То же с номером запроса внутри. */
     private const ASK_NUMBER = [
-        'Прошу дать цену и срок по запросу {n}', 'Пришлите, пожалуйста, КП по заявке {n}', 'Нужна цена по заявке {n}',
-        'Подскажите цену и наличие, наш запрос {n}', 'Прошу КП, заявка {n}', 'Запрос {n}, нужна цена и срок',
-        'По заявке {n} нужна цена и срок поставки', 'Просьба дать цену по запросу {n}', 'Сколько будет стоить по заявке {n}',
-        'Заявка {n}, прошу сообщить стоимость и срок',
+        'Прошу дать цену и срок по {dat} {n}', 'Пришлите, пожалуйста, КП по {dat} {n}', 'Нужна цена по {dat} {n}',
+        'Подскажите цену и наличие, {our} {n}', 'Прошу КП, {nom} {n}', '{Nom} {n}, нужна цена и срок',
+        'По {dat} {n} нужна цена и срок поставки', 'Просьба дать цену по {dat} {n}', 'Сколько будет стоить по {dat} {n}',
+        '{Nom} {n}, прошу сообщить стоимость и срок',
     ];
 
     /** Перед списком в layout need. */
@@ -197,8 +228,9 @@ final class HumanManner
 
     /** Номер отдельной фразой. */
     private const NUMBER = [
-        'Наш запрос {n}.', 'Заявка {n}.', 'Запрос {n}.', 'Это по заявке {n}.', 'В ответе укажите, пожалуйста, {n}.',
-        'Номер у нас {n}.', 'По нашей заявке {n}.', 'Если ответите новым письмом, укажите, пожалуйста, {n}.', 'У нас это заявка {n}.',
+        '{Our} {n}.', '{Nom} {n}.', 'Это по {dat} {n}.', 'В ответе укажите, пожалуйста, {n}.', 'Номер у нас {n}.', 'По нашей {dat} {n}.',
+        'Если ответите новым письмом, укажите, пожалуйста, {n}.', 'У нас это {nom} {n}.', 'Номер {n}.', 'В теме ответа оставьте, пожалуйста, {n}.',
+        'Наш номер {n}.', 'Для ответа: {nom} {n}.', '{Nom} у нас {n}.',
     ];
 
     /** Проверка цены с сайта поставщика: [перед позицией, после; {price} — цена сайта]. */
@@ -238,7 +270,7 @@ final class HumanManner
 
     public function ask(string $key, bool $withNumber): string
     {
-        return $withNumber ? $this->own('ask_n', self::ASK_NUMBER, 3, $key) : $this->own('ask', self::ASK, 4, $key);
+        return $withNumber ? $this->words($this->own('ask_n', self::ASK_NUMBER, 3, $key)) : $this->own('ask', self::ASK, 4, $key);
     }
 
     public function need(string $key, bool $many): string
@@ -259,7 +291,7 @@ final class HumanManner
 
     public function numberPhrase(): string
     {
-        return $this->own('number_phrase', self::NUMBER, 1, '');
+        return $this->words($this->own('number_phrase', self::NUMBER, 1, ''));
     }
 
     /** @return array<int,string> */

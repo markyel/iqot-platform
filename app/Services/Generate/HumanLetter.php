@@ -79,6 +79,7 @@ final class HumanLetter
         $site = $many ? null : $items[0]['site'];
 
         $numberUsed = $number === '';
+        $number = $number === '' ? '' : $m->numberSign() . $number;
         $intro = [];   // строки до позиций
         $tail = [];    // строки после
         $list = self::itemLines($m, $items);
@@ -119,8 +120,8 @@ final class HumanLetter
         [$greet, $mark] = $m->greeting();
         $first = $greet . $mark;
         if (!$numberUsed && $m->numberPlace() === 'head') {
-            $head = 'Запрос ' . $number . '.';
-            $first = $greet === '' ? $head : $greet . ($mark === '' || $mark === ',' ? ($mark === ',' ? ', запрос ' . $number . '.' : '. ' . $head) : $mark . ' ' . $head);
+            $head = $m->words('{Nom} ') . $number . '.';
+            $first = $greet === '' ? $head : $greet . ($mark === '' || $mark === ',' ? ($mark === ',' ? $m->words(', {nom} ') . $number . '.' : '. ' . $head) : $mark . ' ' . $head);
             $numberUsed = true;
         }
         if ($first !== '') {
@@ -183,7 +184,7 @@ final class HumanLetter
             $lines[] = rtrim($l);
         }
         if ($number !== '') {
-            $lines[] = 'Наш запрос ' . $number . '.';
+            $lines[] = $m->words('{Our} ') . $m->numberSign() . $number . '.';
         }
         $lines = [...$lines, ...self::signature($m, $sender, $personal, $showPhone)];
 

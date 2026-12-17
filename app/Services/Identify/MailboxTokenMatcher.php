@@ -68,6 +68,15 @@ class MailboxTokenMatcher
             if (mb_strlen($clean) < 5) {
                 continue;
             }
+            // Прежняя метка — с латинской буквой; у номера из журнала ящика («1840-СН», «0412-3») часть до дефиса —
+            // голое число или буквы и совпадёт с чем угодно: такой номер ищем целиком, без суффикса поставщика.
+            if (!preg_match('/[A-Za-z]/', explode('-', $clean)[0])) {
+                $base = (string) preg_replace('/-[A-Za-z0-9]+$/', '', $clean);
+                if ($base !== '' && preg_match('/\D/', $base) && \App\Services\Senders\IncomingEmailRouter::mentionsNumber($searchText, $base)) {
+                    return $this->result($t, $clean, 'base_token');
+                }
+                continue;
+            }
             $base = explode('-', $clean)[0];
             if (mb_strlen($base) < 4) {
                 continue;
