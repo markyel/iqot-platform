@@ -427,7 +427,6 @@ class MailRoutes
         }
         foreach ($db->table('unidentified_emails as u')->join('senders as s', 's.id', '=', 'u.sender_id')
             ->where('u.reason', 'bounce')->where('u.bounce_reason', 'spam')->where('u.created_at', '>=', $since)->whereNotNull('u.failed_recipient')
-            ->where('u.body_text', 'not like', '%ultimately generated from%') // отклонена копия при пересылке, не само письмо
             ->selectRaw("LOWER(SUBSTRING_INDEX(s.email, '@', -1)) fd, LOWER(u.failed_recipient) fr, DATE(u.created_at) day, COUNT(*) c")
             ->groupBy('fd', 'fr', 'day')->get() as $r) {
             $svc = MailService::of((string) $r->fr);

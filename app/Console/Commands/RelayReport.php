@@ -50,7 +50,8 @@ class RelayReport extends Command
             ->whereNotNull('failed_recipient')->get(['sender_id', 'failed_recipient', 'bounce_reason', 'created_at']);
         foreach ($bounces as $b) {
             // «Временно» — сервер ещё повторит доставку, письмо не потеряно.
-            if ($b->bounce_reason === 'temporary') {
+            // «Копия» — отклонена пересылка у адресата, само письмо дошло.
+            if (in_array($b->bounce_reason, ['temporary', 'forwarded'], true)) {
                 continue;
             }
             $relay = self::relayOf($byPair[$b->sender_id . '|' . mb_strtolower((string) $b->failed_recipient)] ?? [], (string) $b->created_at);

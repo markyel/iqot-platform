@@ -551,16 +551,27 @@ class IncomingEmailRouter
         );
     }
 
+    public static function isForwardedCopy(string $text): bool
+    {
+        return (bool) preg_match('/\(\s*(?:ultimately\s+)?generated\s+from\s+[^\s()]+@/i', $text);
+    }
+
     /**
      * Причина недоставки из тела NDR (+ вложения delivery-status/возвращённый оригинал):
      *   - 'permanent'  — ящик получателя мёртв (user unknown / no such mailbox) → блок ок;
      *   - 'spam'       — наше письмо отклонено как спам/по репутации → НЕ вина получателя;
      *   - 'temporary'  — грейлист/переполнен/временный отказ → не блокируем;
      *   - 'unknown'    — не распознали → консервативно НЕ блокируем.
-     * Порядок проверки: сначала постоянная ошибка адресата (она перекрывает всё).
+     *   - 'forwarded'  — отклонена КОПИЯ, которую адресат пересылает на другой ящик («ultimately generated from …»): само
+     *                    письмо он получил. Ни репутация нашего ящика, ни адрес ни при чём (17.12.2026: 496 таких отбойников
+     *                    от 8 адресов делали старые .ru-домены «горящими»);
+     * Порядок проверки: копия при пересылке → постоянная ошибка адресата → остальное.
      */
     private function classifyBounceReason(ParsedEmail $email): string
     {
+        if (self::isForwardedCopy($email->bodyText . "\n" . $email->bodyHtml)) {
+            return 'forwarded';
+        }
         $h = mb_strtolower($email->bodyText . "\n" . $email->bodyHtml . "\n" . $email->subject);
         foreach ($email->attachments as $att) {
             $h .= "\n" . mb_strtolower((string) ($att['content'] ?? ''));

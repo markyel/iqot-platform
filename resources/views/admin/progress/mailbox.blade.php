@@ -163,7 +163,7 @@
                         <tr>
                             <td>{{ $msk($b->created_at) }}</td>
                             <td>{{ $b->failed_recipient ?: '—' }}</td>
-                            <td><span class="badge {{ $b->bounce_reason === 'spam' ? 'badge-error' : 'badge-secondary' }}">{{ ['spam' => 'спам', 'permanent' => 'адреса нет'][$b->bounce_reason] ?? ($b->bounce_reason ?: '—') }}</span></td>
+                            <td><span class="badge {{ $b->bounce_reason === 'spam' ? 'badge-error' : 'badge-secondary' }}">{{ ['spam' => 'спам', 'forwarded' => 'копия при пересылке', 'permanent' => 'адреса нет'][$b->bounce_reason] ?? ($b->bounce_reason ?: '—') }}</span></td>
                             <td class="wrap" style="max-width: 520px; color: var(--color-text-muted);">{{ \Illuminate\Support\Str::limit(preg_replace('/\s+/u', ' ', (string) $b->body_text), 200) }}</td>
                         </tr>
                     @empty
