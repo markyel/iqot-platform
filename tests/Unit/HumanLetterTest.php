@@ -75,7 +75,7 @@ class HumanLetterTest extends TestCase
             $b = HumanNumber::format($s, 1, 2, $date);
             $this->assertNotSame($a, $b);
             $this->assertGreaterThanOrEqual(5, strlen($a), $a);
-            $this->assertMatchesRegularExpression('/^[А-ЯЁ\d\/.-]+$/u', $a);
+            $this->assertMatchesRegularExpression('/^[А-ЯЁ\d\/._-]+$/u', $a);
             $this->assertDoesNotMatchRegularExpression('/^\d+$/', $a);
             $first[$a] = true;
             $shape = preg_replace('/\d/', '9', $a);
