@@ -6,7 +6,7 @@
     $fmt = fn ($n) => number_format((float) $n, 0, '.', ' ');
     $pct = fn ($x) => $x === null ? '—' : rtrim(rtrim(number_format($x, 1, ',', ''), '0'), ',') . '%';
     $day = fn ($d) => $d ? \Illuminate\Support\Carbon::parse($d)->timezone('Europe/Moscow')->format('d.m') : '';
-    $rows = collect($v['services'] ?? [])->flatMap(fn ($s) => $s['rows']);
+    $rows = collect($v['services'] ?? [])->flatMap(fn ($s) => array_values($s['rows']));
     $badge = function (array $r) use ($day, $v) {
         $on = ($v['mode'] ?? '') === 'on';
         return match (true) {
@@ -69,7 +69,7 @@
                                     <td><strong>{{ $domain }}</strong></td>
                                     <td><span class="badge {{ $cls }}">{{ $text }}</span></td>
                                     <td>{{ $fmt($r['n']) }}</td>
-                                    <td>{{ $r['n'] > 0 ? $pct($r['spam_pct']) : '—' }}</td>
+                                    <td>{{ $r['n'] >= 8 ? $pct(min(100, $r['spam_pct'])) : '—' }}</td>
                                     <td>{{ $r['aged'] >= 10 ? $pct($r['reply_pct']) : '—' }}</td>
                                     <td>{{ ['inbox' => 'Входящие', 'spam' => 'Спам'][$r['probe']] ?? '—' }}</td>
                                     <td class="wrap">{{ $r['why'] }}</td>
