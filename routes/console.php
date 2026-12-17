@@ -104,6 +104,12 @@ Schedule::command('emails:replenish-mailboxes')
     ->timezone('Europe/Moscow')
     ->withoutOverlapping();
 
+// Стиль писем новых ящиков (17.12.2026): в домене поровну «как пишет клиент» и по шаблону, до плана дня (07:30).
+Schedule::command('emails:letter-style assign')
+    ->dailyAt('05:20')
+    ->timezone('Europe/Moscow')
+    ->withoutOverlapping();
+
 // Адресаты на Mail.ru — только с чистых доменов ящиков (23.11.2026): ежедневно до плана дня (07:30) и мониторинга
 // (08:40) — пауза для сгоревших доменов продлевается, новые поставщики на Mail.ru подхватываются.
 Schedule::command('emails:mailru-guard')
