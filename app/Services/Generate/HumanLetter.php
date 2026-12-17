@@ -254,6 +254,10 @@ final class HumanLetter
     {
         $b = trim((string) preg_replace(['/\([^)]*\)/u', '/(?<!\p{L})(ОАО|ООО|ЗАО|АО|SRL|GMBH|LTD)(?!\p{L})\.?/iu', '/["«»]/u'], '', $b), ' ,.');
 
+        if (preg_match('/запчаст|оборудован|комплектующ/iu', $b)) {
+            return ''; // раздел каталога вместо марки
+        }
+
         // «SCHINDLER» в карточке товара — человек пишет «Schindler».
         return (string) preg_replace_callback('/(?<!\p{L})[A-Z]{5,}(?!\p{L})/u', static fn ($m) => ucfirst(strtolower($m[0])), (string) preg_replace('/\s+/u', ' ', $b));
     }
@@ -319,7 +323,9 @@ final class HumanLetter
             $full = '';
         }
         $p = preg_split('/\s+/u', $full, -1, PREG_SPLIT_NO_EMPTY) ?: [];
-        $name = count($p) < 3 ? $full : match ($sig['name']) {
+        // «Отдел снабжения Тератек» — не фамилия, имя и отчество.
+        $person = count($p) === 3 && preg_match('/(ич|на|оглы|кызы)$/iu', $p[2]) && !preg_match('/^(отдел|служба|снабжение|закупки)/iu', $full);
+        $name = !$person ? $full : match ($sig['name']) {
             'last_first' => $p[0] . ' ' . $p[1],
             'first_last' => $p[1] . ' ' . $p[0],
             'first' => $p[1],
