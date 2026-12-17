@@ -67,7 +67,7 @@ class QueuedEmailSender
                 'attachments' => $this->microserviceAttachments($email->batch_id),
                 'verify_cert' => ($encryption === 'ssl' && $isBeget),
             ], (int) $email->id, (int) ($email->retry_count ?? 0));
-            $this->rememberMessageId((int) $email->id, $sentId ?: $messageId);
+            $this->rememberMessageId((int) $email->id, $sentId ?: $messageId, $relayMailer->usedRelay);
 
             return;
         }
@@ -149,11 +149,11 @@ class QueuedEmailSender
      * Message-ID отправленного письма → email_queue.email_service_response: ответ без метки
      * (ветка «ящик на батч») находится по In-Reply-To/References. Сбой записи не валит отправку.
      */
-    private function rememberMessageId(int $queueId, string $messageId): void
+    private function rememberMessageId(int $queueId, string $messageId, ?string $relay = null): void
     {
         try {
             DB::connection('reports')->table('email_queue')->where('id', $queueId)
-                ->update(['email_service_response' => json_encode(['message_id' => $messageId])]);
+                ->update(['email_service_response' => json_encode(array_filter(['message_id' => $messageId, 'relay' => $relay]))]);
         } catch (\Throwable) {
         }
     }

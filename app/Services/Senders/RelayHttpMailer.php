@@ -41,6 +41,12 @@ use Illuminate\Support\Facades\Log;
  */
 class RelayHttpMailer
 {
+    /** Только этот релей, без пула (проверка доставки с конкретного узла). */
+    public ?string $only = null;
+
+    /** Хост релея, через который ушло последнее письмо, — для сравнения релеев (emails:relay-report). */
+    public ?string $usedRelay = null;
+
     /**
      * Пул релеев: [['url'=>'http://ip:8000','weight'=>1], ...]. Источник — JSON
      * microservice_urls; при пустом — одиночный microservice_url (fallback).
@@ -49,6 +55,9 @@ class RelayHttpMailer
      */
     public function endpoints(): array
     {
+        if ($this->only !== null) {
+            return [['url' => rtrim($this->only, '/'), 'weight' => 1]];
+        }
         $list = [];
         foreach ((array) config('services.email_dispatch.microservice_urls', []) as $e) {
             if (is_string($e)) {
@@ -195,6 +204,7 @@ class RelayHttpMailer
                 throw new \RuntimeException('microservice /send неуспех: ' . $msg);
             }
 
+            $this->usedRelay = (string) parse_url($ep['url'], PHP_URL_HOST) ?: null;
             $mid = $json['message_id'] ?? null;
 
             return is_string($mid) && $mid !== '' ? $mid : null;

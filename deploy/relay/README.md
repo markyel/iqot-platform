@@ -2,7 +2,7 @@
 
 Генерик SMTP/IMAP-релей (FastAPI, `:8000`). Прод шлёт HTTP `POST /send` на релей с
 кредами ящика — релей сам коннектится к SMTP-провайдеру **со своим IP**. Итог: боевой
-IP прода (`217.26.31.80`) не светится в отправке, ноль per-domain туннелей (в отличие от
+IP прода (`89.108.75.244`) не светится в отправке, ноль per-domain туннелей (в отличие от
 socat, где под каждого провайдера — свой прошитый listener).
 
 Laravel-сторона: `App\Services\Senders\RelayHttpMailer` + ветки в `QueuedEmailSender` /
@@ -50,7 +50,7 @@ docker save universal_email_service_universal-email-service:latest | gzip > /roo
 # на новом релее:
 cd /root/relay-provision
 export API_KEY='<тот же ключ, что EMAILS_MICROSERVICE_API_KEY в Laravel>'
-export PROD_IP='217.26.31.80'
+export PROD_IP='89.108.75.244'
 export IMAGE_TAR=/root/ues.tar        # опц.: загрузить образ вместо сборки
 ./provision-relay.sh
 ```

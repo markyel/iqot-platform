@@ -15,7 +15,7 @@
 #
 # Использование (на релее):
 #   export API_KEY='<секрет, тот же что в Laravel .env EMAILS_MICROSERVICE_API_KEY>'
-#   export PROD_IP='217.26.31.80'          # IP прода (единственный, кому открыт :8000)
+#   export PROD_IP='89.108.75.244'          # IP прода (единственный, кому открыт :8000)
 #   # опц. быстрый путь без сборки — перенести образ с релея #1:
 #   #   на релее #1:  docker save universal_email_service_universal-email-service:latest | gzip > ues.tgz
 #   #   на новый:     scp ues.tgz . ; gunzip ues.tgz ; export IMAGE_TAR=$PWD/ues.tar
@@ -24,7 +24,7 @@
 set -euo pipefail
 
 API_KEY="${API_KEY:-}"
-PROD_IP="${PROD_IP:-217.26.31.80}"
+PROD_IP="${PROD_IP:-89.108.75.244}"
 PORT="${PORT:-8000}"
 IMAGE="${IMAGE:-universal_email_service_universal-email-service:latest}"
 CONTAINER="${CONTAINER:-universal-email-service}"
