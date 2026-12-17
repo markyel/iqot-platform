@@ -70,6 +70,10 @@ class MailRoutesTest extends TestCase
         sort($bad);
         $this->assertSame(['eespc.online', 'interrnet.ru', 'mailserve.ru', 'metoer.ru', 'tocorpmail.site', 'wwwsend.ru'], $bad);
         $this->assertGreaterThan(25, $j['bench']);
+
+        // Контрольное письмо дошло во «Входящие» — за редкие ответы не останавливаем.
+        $j = MailRoutes::judge($by, ['eespc.online' => true], ['tocorpmail.site' => ['inbox'], 'wwwsend.ru' => ['spam']], array_fill_keys(array_keys($by), 6), [], []);
+        $this->assertSame(['ok', 'bad'], [$j['rows']['tocorpmail.site']['verdict'], $j['rows']['wwwsend.ru']['verdict']]);
     }
 
     public function test_service_refusing_everyone_is_closed_without_pauses(): void

@@ -179,6 +179,9 @@ class MailRoutes
                     continue;
                 }
                 [$bn, $br, $bd] = self::benchmark($rows, $watchOnly, (string) $d);
+                if (($probes[$d][0] ?? null) === 'inbox') {
+                    continue; // контрольное письмо дошло: редкие ответы — не «Спам» (tocorpmail.site после переезда на Beget, 17.12.2026)
+                }
                 if ($bn < 300 || $bd < 3 || $br / $bn < 0.08) {
                     continue; // сравнивать не с чем: один-два домена — не «обычная» доля ответов службы
                 }
@@ -387,11 +390,11 @@ class MailRoutes
             ->selectRaw("LOWER(SUBSTRING_INDEX(email, '@', -1)) d, COUNT(*) c")->groupBy('d')->pluck('c', 'd')->all());
     }
 
-    /** @return array<string,array<string,array<int,string>>> служба → домен → результаты, последние первыми (5 недель) */
+    /** @return array<string,array<string,array<int,string>>> служба → домен → результаты, последние первыми (2 недели: старше — уже не показатель) */
     private function lastProbes(): array
     {
         $out = [];
-        foreach (DB::table('mail_route_probes')->whereIn('result', ['inbox', 'spam'])->where('sent_at', '>=', now()->subDays(35))
+        foreach (DB::table('mail_route_probes')->whereIn('result', ['inbox', 'spam'])->where('sent_at', '>=', now()->subDays(15))
             ->orderByDesc('sent_at')->orderByDesc('id')->get(['service', 'sender_domain', 'result']) as $p) {
             $out[$p->service][$p->sender_domain][] = $p->result;
         }
