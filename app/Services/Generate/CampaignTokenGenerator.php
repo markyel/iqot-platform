@@ -40,10 +40,13 @@ class CampaignTokenGenerator
     {
         $styleKey = (int) ($batch->sender['token_template_id'] ?? ($batch->sender['id'] ?? 0));
         $style = $styleKey % 6;
+        $human = HumanLetter::usesFor($batch->sender ?? [], $batch->isCustomerRequest)
+            ? (new HumanManner((int) ($batch->sender['id'] ?? 0)))->numberStyle() : null;
+        $make = fn (): string => $human !== null ? self::humanNumber($human) : $this->makeToken($style);
 
-        $token = $this->makeToken($style);
+        $token = $make();
         for ($i = 0; $i < 10 && $this->exists($token); $i++) {
-            $token = $this->makeToken($style);
+            $token = $make();
         }
 
         $batch->trackingToken = $token;
@@ -66,6 +69,23 @@ class CampaignTokenGenerator
             3 => $L() . '-' . $d(3),        // K-482  — буква-дефис-цифры
             4 => $d(2) . $L() . $d(2),      // 48R21  — цифры-буква-цифры
             default => $L() . $d(2) . $L() . $D(), // R48K2 — смешанный
+        };
+    }
+
+    /**
+     * Номер, как в журнале снабженца: «1712/341», «СН-4127», «4127/26». Со знаком внутри — голое число совпало бы с
+     * куском телефона или ИНН в подписи поставщика. Длина постоянна, чтобы один номер не был началом другого.
+     */
+    public static function humanNumber(int $style): string
+    {
+        $now = now('Europe/Moscow');
+
+        return match ($style) {
+            0 => $now->format('dm') . '/' . random_int(101, 989),
+            1 => 'СН-' . random_int(1012, 9879),
+            2 => random_int(1012, 9879) . '/' . $now->format('y'),
+            3 => 'З-' . random_int(10120, 98790),
+            default => $now->format('y') . '/' . random_int(1012, 9879),
         };
     }
 

@@ -640,6 +640,12 @@ return [
     ],
 
     'email_generate' => [
+        // Письма «как пишет клиент» (HumanLetter, решение владельца 17.12.2026): кто так пишет — senders.letter_style;
+        // domains — домены, где так пишут все ящики сразу (новые, без истории).
+        'human' => [
+            'enabled' => (bool) env('EMAILS_HUMAN_ENABLED', false),
+            'domains' => array_values(array_filter(array_map('trim', explode(',', mb_strtolower((string) env('EMAILS_HUMAN_DOMAINS', 'delopost.ru,pochtadela.ru')))))),
+        ],
         'enabled' => (bool) env('EMAILS_GENERATE_ENABLED', false),
         // Phase 1b: рекапенет-гейт генерации (первый кирпич backlog/outbox). НЕ рендерить
         // письмо получателю, у которого уже >= его дневного cap НЕ-held pending-писем

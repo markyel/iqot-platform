@@ -2,6 +2,8 @@
 
 namespace App\Services\Questions;
 
+use App\Services\Generate\HumanLetter;
+
 /**
  * Сборка письма-ответа поставщику — порт n8n «Build Reply Email» (v2.3).
  *
@@ -60,6 +62,18 @@ class ReplyEmailBuilder
             }
         }
 
+        // Ящик пишет «по-человечески» — и ответ в той же манере.
+        $sender = ['id' => (int) ($context['sender_id'] ?? 0), 'sender_full_name' => $context['sender_full_name'] ?? null,
+            'phone' => $context['sender_phone'] ?? null,
+            'organization_name' => is_array($context['organization_name'] ?? null) ? ($context['organization_name']['name'] ?? null) : ($context['organization_name'] ?? null)];
+        $human = HumanLetter::usesFor($sender)
+            ? HumanLetter::reply($sender, (string) ($context['answer_text'] ?? ''), trim((string) ($context['tracking_token'] ?? '')),
+                HumanLetter::isPersonal($sender['id']), (bool) ($template->signature_show_phone ?? false))
+            : null;
+        if ($human !== null) {
+            $contentBlocks = [$human['html']];
+        }
+
         $quoted = $this->renderQuotedOriginal($originalMessage);
         $contentHtml = implode('', $contentBlocks);
 
@@ -77,7 +91,7 @@ class ReplyEmailBuilder
             ? trim($origReferences . ' ' . $origMessageId)
             : $origMessageId;
 
-        $bodyText = $this->buildPlainText($context, $originalMessage);
+        $bodyText = $this->buildPlainText($context, $originalMessage, $human['text'] ?? null);
 
         return [
             'question_id' => (int) ($context['question_id'] ?? 0),
@@ -336,7 +350,7 @@ class ReplyEmailBuilder
     /**
      * @param array<string,mixed> $context
      */
-    private function buildPlainText(array $context, ?object $originalMessage): string
+    private function buildPlainText(array $context, ?object $originalMessage, ?string $human = null): string
     {
         $greeting = (string) ($context['sender_greeting'] ?? 'Здравствуйте');
         $answer = (string) ($context['answer_text'] ?? '');
@@ -346,6 +360,10 @@ class ReplyEmailBuilder
         $token = (string) ($context['tracking_token'] ?? '');
 
         $text = "{$greeting},\n\n{$answer}\n\nС уважением,\n{$fullName}\n{$phone}\n{$email}\n" . (trim($token) !== '' ? "\n---\nRef: {$token}\n" : '');
+
+        if ($human !== null) {
+            $text = $human . "\n";
+        }
 
         if ($originalMessage !== null) {
             $date = $this->formatRuDate($originalMessage->received_at ?? null);

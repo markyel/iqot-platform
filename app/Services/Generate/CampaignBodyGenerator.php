@@ -41,6 +41,13 @@ class CampaignBodyGenerator
         $batch->emailTemplate = $template;
         $batch->emailTone = $tone;
 
+        // «Человеческое» письмо собирает HumanLetter из манеры ящика — ИИ не нужен.
+        if (HumanLetter::usesFor($batch->sender ?? [], $batch->isCustomerRequest)) {
+            $batch->aiModel = HumanLetter::AI_MODEL;
+
+            return $batch->aiBody = ['style' => HumanLetter::STYLE];
+        }
+
         // Один текст на ящик в сутки (решение владельца 20.10.2026): батч = ящик × набор позиций, при 1 позиции
         // в письме это ~1 200 вызовов gpt-4o в день, из них 944 батча по одному письму. Стиль ящика (шаблон/тон/угол)
         // от этого не меняется; текст не называет товар — только область, поэтому годится для любых позиций

@@ -93,6 +93,15 @@ class CampaignEmailBuilder
             $subject = self::cleanTaglessSubject($subject);
         }
 
+        // «Человеческое» письмо (senders.letter_style): стиль записан в теле батча — досылка соберёт такое же.
+        $human = ($batch->aiBody['style'] ?? null) === HumanLetter::STYLE;
+        if ($human) {
+            $letter = HumanLetter::compose($sender, $items, $noTags ? '' : (string) $baseToken,
+                md5(($items[0]['name'] ?? '') . '|' . ($supplier['id'] ?? '')), HumanLetter::isPersonal((int) ($sender['id'] ?? 0)),
+                (bool) ($template['signature_show_phone'] ?? false));
+            $subject = $letter['subject'];
+        }
+
         // ── HTML ────────────────────────────────────────────────────────────
         $emailHTML = "<!DOCTYPE html>\n<html>\n<head><meta charset=\"UTF-8\"></head>\n"
             . "<body style=\"font-family:Arial,sans-serif;line-height:1.6;color:#333;margin:0;padding:0;\">\n"
@@ -122,7 +131,7 @@ class CampaignEmailBuilder
 
         // Блоки письма по скелету шаблона (email_templates.blocks). found_hint —
         // отдельный редкий блок (см. renderBlock case 'found_hint'), не force-inject.
-        foreach ($blocks as $block) {
+        foreach ($human ? [] : $blocks as $block) {
             $emailHTML .= $this->renderBlock((array) $block, $context, $globalStyle);
         }
 
@@ -138,7 +147,7 @@ class CampaignEmailBuilder
             'from_email' => $senderEmail,
             'sender_name' => $senderName,
             'subject' => $subject,
-            'body_html' => $emailHTML,
+            'body_html' => $human ? $letter['html'] : $emailHTML,
             'tracking_token' => $token,
             'status' => 'pending',
             'request_ids' => $batch->requestIds,

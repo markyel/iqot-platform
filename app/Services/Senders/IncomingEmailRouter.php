@@ -115,6 +115,9 @@ class IncomingEmailRouter
         }
 
         $batchId = $this->matchBatch($senderId, $email);
+        // Номера нет ни в теме, ни в тексте (новая тема, без цитаты) — узнаём по цепочке письма.
+        [$refQueueId, $refSupplierId, $refBatchId] = $this->matchByReference($senderId, $batchId, $email);
+        $batchId ??= $refBatchId;
 
         if (!$batchId) {
             $this->saveUnidentified($senderId, $email, 'no_token');
@@ -122,6 +125,11 @@ class IncomingEmailRouter
         }
 
         [$queueId, $supplierId] = $this->matchQueue($batchId, $email);
+        if (!$queueId) {
+            // В «человеческом» письме номер один на всех поставщиков батча: точное письмо — по цепочке, адресу, домену.
+            [$queueId, $supplierId] = $refQueueId && $refBatchId === $batchId
+                ? [$refQueueId, $refSupplierId] : $this->matchQueueByAddress($batchId, $email);
+        }
 
         // Батч есть, но конкретный поставщик не вычислен по токену —
         // пробуем по адресу отправителя (ветка «Find Supplier by Email» из n8n).
@@ -276,6 +284,52 @@ class IncomingEmailRouter
 
         return [null, null];
     }
+
+    /**
+     * Наше письмо, на которое отвечают: In-Reply-To/References → message-id, записанный при отправке. Ищем среди
+     * писем батча, если он известен, иначе — среди отправленных этим ящиком за 60 дней.
+     *
+     * @return array{0:?int,1:?int,2:?int} [queueId, supplierId, batchId]
+     */
+    private function matchByReference(int $senderId, ?int $batchId, ParsedEmail $email): array
+    {
+        preg_match_all('/<?([^<>\s,]+@[^<>\s,]+)>?/', $email->inReplyTo . ' ' . $email->references, $m);
+        $refs = array_flip(array_map(fn ($v) => mb_strtolower(trim($v, '<>')), $m[1]));
+        if ($refs === []) {
+            return [null, null, null];
+        }
+        $rows = DB::connection('reports')->table('email_queue')->where('sender_id', $senderId)
+            ->when($batchId, fn ($q) => $q->where('batch_id', $batchId), fn ($q) => $q->where('sent_at', '>=', now()->subDays(60)))
+            ->orderByDesc('id')->get(['id', 'batch_id', 'supplier_id', 'email_service_response']);
+        foreach ($rows as $r) {
+            $mid = mb_strtolower(trim((string) (json_decode((string) $r->email_service_response, true)['message_id'] ?? ''), '<> '));
+            if ($mid !== '' && isset($refs[$mid])) {
+                return [(int) $r->id, $r->supplier_id ? (int) $r->supplier_id : null, (int) $r->batch_id];
+            }
+        }
+
+        return [null, null, null];
+    }
+
+    /** Письмо батча по адресу ответившего, иначе — по его домену, если он в батче один. @return array{0:?int,1:?int} */
+    private function matchQueueByAddress(int $batchId, ParsedEmail $email): array
+    {
+        $from = mb_strtolower(trim($email->fromEmail));
+        $domain = ltrim((string) strrchr($from, '@'), '@');
+        if ($domain === '') {
+            return [null, null];
+        }
+        $rows = DB::connection('reports')->table('email_queue')->where('batch_id', $batchId)->whereNotNull('sent_at')->get(['id', 'supplier_id', 'to_email']);
+        $hit = $rows->first(fn ($r) => mb_strtolower(trim((string) $r->to_email)) === $from);
+        if (!$hit && !in_array($domain, self::FREE_MAIL, true)) {
+            $same = $rows->filter(fn ($r) => str_ends_with(mb_strtolower(trim((string) $r->to_email)), '@' . $domain));
+            $hit = $same->count() === 1 ? $same->first() : null;
+        }
+
+        return $hit ? [(int) $hit->id, $hit->supplier_id ? (int) $hit->supplier_id : null] : [null, null];
+    }
+
+    private const FREE_MAIL = ['mail.ru', 'bk.ru', 'inbox.ru', 'list.ru', 'internet.ru', 'yandex.ru', 'ya.ru', 'gmail.com', 'rambler.ru', 'icloud.com', 'outlook.com', 'hotmail.com'];
 
     private function findSupplierByEmail(string $fromEmail): ?int
     {
