@@ -206,6 +206,9 @@ final class HumanLetter
         $name = trim((string) preg_replace('/\(?\s*снят\S*\s+с\s+производства\s*\)?/iu', '', $name));
         $brand = self::brand($clean($it['brand'] ?? null));
         $article = $clean($it['article'] ?? null);
+        if (preg_match('/^M\d{5}$/', $article)) {
+            $article = ''; // внутренний код mzCorp (M24973): поставщику он ничего не говорит
+        }
         if ($brand !== '' && self::named($name, $brand)) {
             $brand = '';
         }
@@ -235,6 +238,14 @@ final class HumanLetter
             'note' => mb_strlen($desc) >= 4 && mb_strlen($desc) <= 300 && !str_contains($desc, 'http') && !CampaignEmailBuilder::mentions($name, $desc) ? $desc : '',
             'site' => $site,
         ];
+    }
+
+    /** «%D0%BB%D0%B8…» в тексте ссылки — нечитаемая стена: показываем кириллицей, сам адрес не меняем. */
+    private static function readableUrl(string $url): string
+    {
+        $u = rawurldecode($url);
+
+        return mb_check_encoding($u, 'UTF-8') && !preg_match('/[\s<>"\x00-\x1f]/u', $u) ? $u : $url;
     }
 
     private const BRANDS_RU = ['otis' => 'отис', 'schindler' => 'шиндлер', 'kone' => 'коне', 'thyssen' => 'тиссен', 'thyssenkrupp' => 'тиссен', 'mitsubishi' => 'митсубиси',
@@ -388,7 +399,7 @@ final class HumanLetter
         $esc = static function (string $l): string {
             $l = htmlspecialchars($l, ENT_QUOTES, 'UTF-8');
 
-            return (string) preg_replace('~https?://[^\s<]+~u', '<a href="$0">$0</a>', $l);
+            return (string) preg_replace_callback('~https?://[^\s<]+~u', static fn ($m) => '<a href="' . $m[0] . '">' . self::readableUrl($m[0]) . '</a>', $l);
         };
         $lines = array_map($esc, $lines);
         $tag = $m->lineTag();
