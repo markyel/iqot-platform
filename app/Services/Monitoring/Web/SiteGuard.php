@@ -2,7 +2,9 @@
 
 namespace App\Services\Monitoring\Web;
 
+use App\Support\Monitoring\UrlCanonicalizer;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 
 /**
  * Предохранитель на сайт (16.12.2026, жалоба elevator-shop.ru хостеру: 3,4 тыс. страниц за двое суток, а после закрытия
@@ -13,6 +15,29 @@ use Illuminate\Support\Facades\Cache;
  */
 class SiteGuard
 {
+    /** Причина mp_sites.blocked_reason: сайт отказал нам, и с другого адреса мы к нему не ходим. */
+    public const ACCESS_CLOSED = 'доступ закрыт';
+
+    /** Сайт на паузе или закрыл нам доступ — не заходит никто: ни мониторинг, ни поиск поставщиков, ни разбор ссылок. */
+    public static function closed(string $urlOrHost): bool
+    {
+        $host = mb_strtolower((string) (parse_url($urlOrHost, PHP_URL_HOST) ?: $urlOrHost));
+        if ($host === '') {
+            return false;
+        }
+        $closed = Cache::remember('mon:sites:closed', 300, function (): array {
+            try {
+                return DB::table('mp_sites')->where('blocked_until', '>', now())
+                    ->where(fn ($q) => $q->whereNull('blocked_reason')->orWhere('blocked_reason', '<>', 'verify_mismatch'))
+                    ->pluck('domain')->all();
+            } catch (\Throwable) {
+                return [];
+            }
+        });
+
+        return in_array(UrlCanonicalizer::registrableDomain($host), $closed, true);
+    }
+
     /** Сколько страниц ещё можно взять сегодня (МСК); PHP_INT_MAX — предел выключен. */
     public static function left(string $domain, bool $index = false): int
     {

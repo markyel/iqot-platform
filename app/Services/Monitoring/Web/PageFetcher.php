@@ -43,6 +43,9 @@ class PageFetcher
         $proxy = $egress['proxy'] ?? null;
 
         $domain = UrlCanonicalizer::registrableDomain($host);
+        if (SiteGuard::closed($host)) {
+            return FetchResult::failed($url, 'сайт на паузе', 0, false, $egressName);
+        }
         $index = !empty($options['index']);
         $limited = $options['site_limit'] ?? true;
         if ($limited && SiteGuard::left($domain, $index) <= 0) {
@@ -152,6 +155,9 @@ class PageFetcher
     /** @param ?array{name: string, proxy: ?string} $egress */
     public function robotsAllow(string $url, ?array $egress = null): bool
     {
+        if (SiteGuard::closed($url)) {
+            return false;
+        }
         $r = $this->robotsEntry($this->originOf($url), $egress);
 
         return $r['state'] === 'ok' && ($r['robots'] === null || $r['robots']->isAllowed($this->pathOf($url)));

@@ -30,7 +30,7 @@ class WebPageFetcher
     public function fetch(string $url): ?string
     {
         $url = trim($url);
-        if (!preg_match('#^https?://#i', $url)) {
+        if (!preg_match('#^https?://#i', $url) || \App\Services\Monitoring\Web\SiteGuard::closed($url)) {
             return null;
         }
 

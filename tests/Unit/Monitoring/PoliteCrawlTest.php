@@ -117,4 +117,25 @@ class PoliteCrawlTest extends TestCase
             $this->assertNull(SiteGuard::failure('shop.ru', 'direct'));
         }
     }
+
+    public function test_closed_site_is_not_visited_by_anyone(): void
+    {
+        \Illuminate\Support\Facades\Cache::put('mon:sites:closed', ['closed.ru'], 300);
+        Http::fake(['*' => Http::response('<html>ок</html>', 200, ['Content-Type' => 'text/html'])]);
+        $this->assertTrue(SiteGuard::closed('https://www.closed.ru/p'));
+        $this->assertFalse(SiteGuard::closed('https://open.ru/p'));
+        $this->assertFalse($this->fetcher()->fetch('https://closed.ru/p', ['respect_robots' => false])->ok());
+        $this->assertFalse($this->fetcher()->robotsAllow('https://shop.closed.ru/p'));
+        $this->assertNull((new \App\Services\Discovery\SupplierPageParser())->fetch('https://closed.ru/p'));
+        $this->assertNull((new \App\Services\Analysis\WebPageFetcher(8000, 15))->fetch('https://closed.ru/p'));
+        Http::assertNothingSent();
+    }
+
+    public function test_supplier_discovery_obeys_robots(): void
+    {
+        Http::fake(['*/robots.txt' => Http::response("User-agent: *\nDisallow: /private"), '*' => Http::response('<html>контакты</html>', 200, ['Content-Type' => 'text/html'])]);
+        $p = new \App\Services\Discovery\SupplierPageParser();
+        $this->assertNull($p->fetch('https://b.ru/private/x'));
+        $this->assertNotNull($p->fetch('https://b.ru/contacts'));
+    }
 }

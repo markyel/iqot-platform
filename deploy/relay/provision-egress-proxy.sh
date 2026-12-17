@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Исходящий HTTP-прокси для мониторинга цен IQOT (EgressPool) — запускать НА хосте, root.
-# Хосты: релеи рассылки (45.146.167.20, 155.212.185.101, 45.143.93.23 — RUVDS), хостинг liftpages (45.12.239.216).
+# Хосты: релеи рассылки (45.143.93.23 — RUVDS); с 17.12.2026 основной — отдельный сервер обхода 159.194.246.136 (Beget, отдельный аккаунт, без почты).
 #
 # tinyproxy :3128, ОТДЕЛЬНО от почтового контейнера (падение/нагрузка прокси не задевает
 # /send). Доступ — только с IP прода, два слоя: Allow в tinyproxy + firewall (ufw, если
@@ -8,14 +8,14 @@
 # передать креды прокси флагом --proxy-server. Служебные заголовки Via/X-Tinyproxy не шлём —
 # сайт видит обычный браузерный запрос с IP хоста.
 #
-#   export PROD_IP='217.26.31.80'
+#   export PROD_IP='89.108.75.244'
 #   export BIND_IP='<доп. IPv4>'   # опц.: выходить с отдельного IP (развязка с почтой)
 #   ./provision-egress-proxy.sh
 # Регистрация в Laravel — MONITORING_EGRESS (config/monitoring.php), проверка:
 #   php artisan monitoring:egress --probe
 set -euo pipefail
 
-PROD_IP="${PROD_IP:-217.26.31.80}"
+PROD_IP="${PROD_IP:-89.108.75.244}"
 PORT="${PORT:-3128}"
 BIND_IP="${BIND_IP:-}"
 MAX_CLIENTS="${MAX_CLIENTS:-64}"

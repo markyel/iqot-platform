@@ -2,6 +2,9 @@
 
 namespace App\Services\Discovery;
 
+use App\Services\Monitoring\Web\EgressPool;
+use App\Services\Monitoring\Web\PageFetcher;
+use App\Support\Monitoring\UrlCanonicalizer;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 
@@ -52,16 +55,21 @@ class SupplierPageParser
         ];
     }
 
+    /** Правила те же, что у мониторинга (17.12.2026): сервер обхода, а не IP прода, robots.txt, закрытые сайты — мимо. */
     private function fetchRaw(string $url): ?string
     {
         try {
+            $channel = EgressPool::make()->pick(UrlCanonicalizer::registrableDomain((string) parse_url($url, PHP_URL_HOST)));
+            if ($channel === null || !app(PageFetcher::class)->robotsAllow($url, $channel)) {
+                return null;
+            }
             $response = Http::withHeaders([
-                'User-Agent' => 'Mozilla/5.0 (compatible; IQOT/1.0; +https://iqot.ru)',
+                'User-Agent' => (string) config('monitoring.user_agent'),
                 'Accept' => 'text/html,application/xhtml+xml',
                 'Accept-Language' => 'ru,en;q=0.7',
             ])
                 ->timeout(self::TIMEOUT)
-                ->withOptions(['verify' => false, 'allow_redirects' => ['max' => 5]])
+                ->withOptions(array_filter(['proxy' => $channel['proxy']]) + ['verify' => false, 'allow_redirects' => ['max' => 5]])
                 ->get($url);
 
             if (!$response->successful()) {
