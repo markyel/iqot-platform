@@ -83,22 +83,26 @@ class RouteProbe extends Command
         sleep(max(30, (int) $this->option('wait')));
 
         $found = [];
+        $unread = []; // службы, чей контрольный ящик не прочитался: это не «письма пропали», итогов по ним не пишем
         foreach ($boxes as $box) {
             try {
                 $found += $this->folders($box, array_keys($sent));
             } catch (\Throwable $e) {
-                $this->warn('Контрольный ящик не читается: ' . mb_substr($e->getMessage(), 0, 150));
-
-                return self::FAILURE; // не «письма пропали», а проверка не удалась — итогов не пишем
+                $service = MailService::of(mb_strtolower(trim((string) $box['user'])));
+                $unread[$service] = true;
+                $this->warn('Контрольный ящик ' . MailService::label($service) . ' не читается: ' . mb_substr($e->getMessage(), 0, 150));
             }
         }
         foreach ($sent as $mid => [$domain, $service]) {
+            if (isset($unread[$service])) {
+                continue;
+            }
             $result = $found[$mid] ?? 'missing';
             DB::table('mail_route_probes')->where('message_id', $mid)->update(['result' => $result, 'updated_at' => now()]);
             $this->line(sprintf('  %-8s %-20s %s', MailService::label($service), $domain, ['inbox' => 'Входящие', 'spam' => 'СПАМ', 'missing' => 'не найдено'][$result]));
         }
 
-        return self::SUCCESS;
+        return $unread === [] ? self::SUCCESS : self::FAILURE;
     }
 
     /** @return array<string,array{0:object,1:object}> домен → [ящик, его последнее письмо] */
@@ -135,7 +139,9 @@ class RouteProbe extends Command
         $client->connect();
         $out = [];
         foreach ($client->getFolders(false) as $folder) {
-            $kind = $folder->path === 'INBOX' ? 'inbox' : (preg_match('/spam|спам|junk/iu', $folder->name . ' ' . $folder->path) ? 'spam' : null);
+            // Mail.ru раскладывает часть писем по подпапкам «Входящих» (INBOX/Newsletters и т. п.) — это тоже дошло.
+            $kind = preg_match('/spam|спам|junk/iu', $folder->name . ' ' . $folder->path) ? 'spam'
+                : (preg_match('~^INBOX($|[/.|])~i', (string) $folder->path) ? 'inbox' : null);
             if ($kind === null) {
                 continue;
             }
