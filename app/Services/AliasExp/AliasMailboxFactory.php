@@ -6,6 +6,7 @@ use App\Services\Senders\BulkSenderImporter;
 use App\Support\Senders\SenderPool;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Facades\Crypt;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use RuntimeException;
@@ -46,11 +47,36 @@ class AliasMailboxFactory
         $rows = DB::table('alias_domains')->where('active', true)->where('catch_all', true)->whereNotNull('inbox_password')
             ->when($domain, fn ($q) => $q->where('domain', $domain))
             ->orderByRaw('last_used_at IS NOT NULL')->orderBy('last_used_at')->orderBy('id')->get();
+        // Новый домен разогревается (17.12.2026): в первые дни — мало ящиков в сутки, но эти места он получает первым;
+        // остальное — доменам постарше. eespc.online с первого дня слал по 10 ящиков и попал в «Спам» Яндекса.
+        $ramp = (string) config('services.alias_exp.domain_ramp', '');
+        $quota = [];
+        foreach ($rows as $row) {
+            $quota[$row->id] = self::rampQuota(Carbon::parse($row->created_at)->diffInDays(now()), $ramp);
+        }
+        $today = array_filter($quota, fn ($q) => $q !== null) === [] ? [] : DB::table('alias_mailboxes')
+            ->where('created_at', '>=', Carbon::now('Europe/Moscow')->startOfDay()->utc())
+            ->selectRaw('domain_id, COUNT(*) c')->groupBy('domain_id')->pluck('c', 'domain_id')->all();
+        $rows = $rows->filter(fn ($r) => $domain !== null || $quota[$r->id] === null || ($today[$r->id] ?? 0) < $quota[$r->id])
+            ->sortBy(fn ($r) => $quota[$r->id] === null ? 1 : 0)->values();
         foreach ($rows as $row) {
             if (self::mailDnsReady((string) $row->domain)) {
                 return $row;
             }
             Log::info('AliasMailboxFactory: домен без MX в DNS пропущен', ['domain' => $row->domain]);
+        }
+
+        return null;
+    }
+
+    /** Ящиков в сутки на домене такого возраста («дней:ящиков,…» — до этого возраста); null — разогрев окончен. */
+    public static function rampQuota(float $ageDays, string $ramp): ?int
+    {
+        foreach (array_filter(array_map('trim', explode(',', $ramp))) as $step) {
+            [$days, $n] = array_pad(array_map('intval', explode(':', $step)), 2, 0);
+            if ($ageDays < $days) {
+                return max(0, $n);
+            }
         }
 
         return null;

@@ -853,6 +853,7 @@ return [
         'send_delay_seconds' => (int) env('ALIAS_EXP_SEND_DELAY', 300),     // 1 письмо в 5 мин
         'daily_limit' => (int) env('ALIAS_EXP_DAILY_LIMIT', 120),
         'mailboxes_per_day' => (int) env('ALIAS_EXP_MAILBOXES_PER_DAY', 10),
+        'domain_ramp' => env('ALIAS_EXP_DOMAIN_RAMP', '3:1,7:2,14:3'),      // разогрев домена: до 3 дней — 1 ящик в сутки, до 7 — 2, до 14 — 3
         // Лимит писем на получателя у ветки — свой канал (services.email_dispatch.channels.alias_share, 19.10.2026).
         'window_start_hour' => (int) env('ALIAS_EXP_WINDOW_START', 9),      // рабочие часы ветки (решение 16.10)
         'window_end_hour' => (int) env('ALIAS_EXP_WINDOW_END', 18),
