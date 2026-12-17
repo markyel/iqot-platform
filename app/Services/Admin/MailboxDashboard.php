@@ -50,7 +50,7 @@ class MailboxDashboard
             ->groupBy('sender_id')->get()->keyBy('sender_id');
         $templates = $db->table('email_templates')->pluck('name', 'id');
         $owners = DB::table('users')->whereNotNull('sender_id')->get(['id', 'name', 'email', 'sender_id'])->keyBy('sender_id');
-        $mailru = array_flip(array_map('mb_strtolower', (array) config('services.email_dispatch.mailru_blocked_sender_domains', [])));
+        $mailru = array_flip(\App\Services\Senders\MailRoutes::dirtyDomains());
         $health = DomainHealth::byDomain(7);
 
         $rows = [];
@@ -121,7 +121,7 @@ class MailboxDashboard
     /** @return array<int,array<string,mixed>> свободные ящики резерва личных ящиков */
     public function reserve(): array
     {
-        $mailru = array_flip(array_map('mb_strtolower', (array) config('services.email_dispatch.mailru_blocked_sender_domains', [])));
+        $mailru = array_flip(\App\Services\Senders\MailRoutes::dirtyDomains());
         $out = [];
         foreach (app(PersonalSenders::class)->reserveQuery()->orderBy('id')->get(['id', 'email', 'smtp_server', 'notes', 'created_at']) as $r) {
             $d = mb_strtolower((string) substr(strrchr((string) $r->email, '@'), 1));

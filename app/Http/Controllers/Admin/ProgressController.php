@@ -65,6 +65,12 @@ class ProgressController extends Controller
         return view('admin.progress.mailbox', ['data' => $data]);
     }
 
+    /** Автомат «домен ящиков → почтовая служба получателя» (17.12.2026): снимок последней ночной оценки. */
+    public function mailRoutes(): View
+    {
+        return view('admin.progress.mail-routes', ['data' => $this->safe(fn () => Cache::get(\App\Services\Senders\MailRoutes::SNAPSHOT))]);
+    }
+
     public function alias(): View
     {
         return view('admin.progress.alias', ['data' => $this->safe(fn () => Cache::remember('admin:progress:alias', 60, fn () => $this->dash->aliasExp()))]);

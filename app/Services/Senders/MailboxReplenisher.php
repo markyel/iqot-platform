@@ -281,7 +281,7 @@ class MailboxReplenisher
         $minSent = max(1, (int) ($cfg['min_sent'] ?? 50));
         $perDomainMax = max(1, (int) ($cfg['per_domain_max'] ?? 8));
         $health = DomainHealth::byDomain(max(1, (int) ($cfg['health_days'] ?? 7)));
-        $mailru = array_flip(array_map('mb_strtolower', (array) config('services.email_dispatch.mailru_blocked_sender_domains', [])));
+        $mailru = array_flip(MailRoutes::dirtyDomains());
         try {
             $aliasDomains = DB::table('alias_domains')->pluck('domain')->map(fn ($d) => mb_strtolower((string) $d))->flip()->all();
         } catch (\Throwable) {
@@ -369,7 +369,7 @@ class MailboxReplenisher
                 break;
             }
         }
-        $mailru = array_map('mb_strtolower', (array) config('services.email_dispatch.mailru_blocked_sender_domains', []));
+        $mailru = MailRoutes::dirtyDomains();
         try {
             $alias = DB::table('alias_domains')->where('domain', $d)->exists();
         } catch (\Throwable) {
@@ -378,7 +378,7 @@ class MailboxReplenisher
         $why = match (true) {
             $p === null => 'домен не обслуживает ни один настроенный поставщик',
             !checkdnsrr($d, 'MX') => 'у домена нет MX',
-            in_array($d, $mailru, true) => 'домен в стоп-листе гварда Mail.ru',
+            in_array($d, $mailru, true) => 'с домена остановлены письма на Mail.ru или Яндекс',
             $alias => 'домен ветки «ящик на батч»',
             default => null,
         };

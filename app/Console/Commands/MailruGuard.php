@@ -29,6 +29,11 @@ class MailruGuard extends Command
 
     public function handle(): int
     {
+        if (\App\Services\Senders\MailRoutes::mode() === 'on') {
+            $this->info('Вместо ручного списка работает автомат — emails:route-guard.');
+
+            return self::SUCCESS;
+        }
         $blocked = array_values(array_filter(array_map(fn ($d) => mb_strtolower(trim($d)),
             (array) config('services.email_dispatch.mailru_blocked_sender_domains', []))));
         if ($blocked === []) {

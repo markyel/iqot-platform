@@ -45,6 +45,30 @@ return [
         'imap_user' => env('DELIVERY_PROBE_IMAP_USER'),
         'imap_password' => env('DELIVERY_PROBE_IMAP_PASSWORD'),
         'imap' => env('DELIVERY_PROBE_IMAP', 'imap.yandex.ru:993'),
+        // Контрольные ящики еженедельной проверки доменов (emails:route-probe): по одному на почтовую службу.
+        'mailboxes' => [
+            ['user' => env('DELIVERY_PROBE_IMAP_USER'), 'password' => env('DELIVERY_PROBE_IMAP_PASSWORD'), 'imap' => env('DELIVERY_PROBE_IMAP', 'imap.yandex.ru:993')],
+            ['user' => env('DELIVERY_PROBE_MAILRU_USER'), 'password' => env('DELIVERY_PROBE_MAILRU_PASSWORD'), 'imap' => 'imap.mail.ru:993'],
+        ],
+    ],
+
+    // Автомат «домен ящиков → почтовая служба получателя» (App\Services\Senders\MailRoutes, решение владельца 17.12.2026).
+    'email_routes' => [
+        'mode' => env('EMAILS_ROUTE_GUARD', 'watch'), // off | watch (только показывает) | on
+        'window_days' => (int) env('EMAILS_ROUTE_WINDOW_DAYS', 21),
+        'spam_pct' => (float) env('EMAILS_ROUTE_SPAM_PCT', 5),      // доля спам-отказов, с которой пара останавливается
+        'min_letters_spam' => 8,
+        'min_letters_reply' => 40,
+        'reply_ratio' => (float) env('EMAILS_ROUTE_REPLY_RATIO', 0.65), // ответов не больше этой доли от обычного у службы…
+        'reply_z' => 2.6,                                               // …и разница не случайна (≈99%)
+        'pause_days' => (int) env('EMAILS_ROUTE_PAUSE_DAYS', 14),
+        'pause_again_days' => (int) env('EMAILS_ROUTE_PAUSE_AGAIN_DAYS', 30),
+        'trial_suppliers' => 15,   // проба после паузы: столько поставщиков службы снова доступны домену
+        'trial_letters' => 10,     // столько писем нужно для решения
+        'max_trials' => 3,         // одновременных проб у одной службы
+        'min_domains' => 2,        // меньше доменов и ящиков службе не оставляем
+        'min_mailboxes' => 5,
+        'watch_only' => array_values(array_filter(array_map('trim', explode(',', (string) env('EMAILS_ROUTE_WATCH_ONLY', 'eespc.online'))))),
     ],
 
     // Тестовый режим почты (App\Support\Mail\TestMode): адреса через запятую — письма уходят только им,

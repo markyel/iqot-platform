@@ -260,6 +260,7 @@ Route::middleware(['auth', 'verified', 'admin'])->prefix('manage')->name('admin.
     Route::get('/emails/campaigns/resources', [\App\Http\Controllers\Admin\ProgressController::class, 'resources'])->name('progress.resources');
     Route::get('/emails/campaigns/alias', [\App\Http\Controllers\Admin\ProgressController::class, 'alias'])->name('progress.alias');
     Route::get('/emails/campaigns/mailboxes', [\App\Http\Controllers\Admin\ProgressController::class, 'mailboxes'])->name('progress.mailboxes');
+    Route::get('/emails/campaigns/mail-routes', [\App\Http\Controllers\Admin\ProgressController::class, 'mailRoutes'])->name('progress.mail-routes');
     Route::get('/emails/campaigns/mailboxes/{id}', [\App\Http\Controllers\Admin\ProgressController::class, 'mailbox'])->whereNumber('id')->name('progress.mailbox');
 
     // Диагностика

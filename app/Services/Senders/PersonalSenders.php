@@ -70,7 +70,7 @@ class PersonalSenders
             // не уходят — при чистом ящике в резерве меняем (работа переезжает, приём на старом остаётся).
             if (self::onMailruGuard((string) $s->email) && ($newId = $this->assignFromReserve($user, $s, true)) !== null) {
                 DB::connection(self::CONN)->table('senders')->where('id', $s->id)->update(['sending_disabled' => 1,
-                    'block_reason' => 'заменён: домен в стоп-листе Mail.ru ' . now()->format('d.m.Y'), 'updated_at' => now()]);
+                    'block_reason' => 'заменён: с домена не уходят письма на Mail.ru или Яндекс ' . now()->format('d.m.Y'), 'updated_at' => now()]);
 
                 return ['status' => 'ok', 'sender_id' => $newId, 'replaced' => (int) $s->id];
             }
@@ -197,7 +197,7 @@ class PersonalSenders
     /** @return array<int,string> свободные ящики резерва вне доменов гварда Mail.ru (норма резерва) */
     public function goodReserve(): array
     {
-        $mailru = array_flip(array_map('mb_strtolower', (array) config('services.email_dispatch.mailru_blocked_sender_domains', [])));
+        $mailru = array_flip(MailRoutes::dirtyDomains());
 
         return array_values(array_filter($this->reserveQuery()->pluck('email')->all(),
             fn ($e) => !isset($mailru[mb_strtolower((string) substr(strrchr((string) $e, '@'), 1))])));
@@ -207,7 +207,7 @@ class PersonalSenders
     {
         $d = mb_strtolower((string) substr(strrchr($email, '@'), 1));
 
-        return $d !== '' && in_array($d, array_map('mb_strtolower', (array) config('services.email_dispatch.mailru_blocked_sender_domains', [])), true);
+        return $d !== '' && in_array($d, MailRoutes::dirtyDomains(), true);
     }
 
     /** $cleanOnly — только ящики вне доменов гварда Mail.ru (замена ящика на таком домене). */
@@ -216,7 +216,7 @@ class PersonalSenders
         $db = DB::connection(self::CONN);
         $cfg = (array) config('services.mailbox_replenish', []);
         $health = DomainHealth::byDomain(max(1, (int) ($cfg['health_days'] ?? 7)));
-        $mailru = array_flip(array_map('mb_strtolower', (array) config('services.email_dispatch.mailru_blocked_sender_domains', [])));
+        $mailru = array_flip(MailRoutes::dirtyDomains());
         $rank = function (object $m) use ($health, $mailru, $cfg): array {
             $d = mb_strtolower((string) substr(strrchr((string) $m->email, '@'), 1));
             $h = $health[$d] ?? null;

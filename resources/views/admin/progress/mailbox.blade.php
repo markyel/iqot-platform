@@ -83,8 +83,8 @@
                     @else
                         <p style="color: var(--color-text-muted);">Нет данных по домену в основном пуле.</p>
                     @endif
-                    @if (in_array($v['domain'], array_map('mb_strtolower', (array) config('services.email_dispatch.mailru_blocked_sender_domains', [])), true))
-                        <p><span class="badge badge-warning">Mail.ru-гвард</span> письма поставщикам на Mail.ru с этого домена не уходят.</p>
+                    @if (in_array($v['domain'], \App\Services\Senders\MailRoutes::dirtyDomains(), true))
+                        <p><span class="badge badge-warning">служба остановлена</span> с этого домена не уходят письма поставщикам на Mail.ru или Яндексе — <a href="{{ route('admin.progress.mail-routes') }}">почтовые службы</a>.</p>
                     @endif
                 </div>
 

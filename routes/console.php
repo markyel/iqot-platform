@@ -111,6 +111,18 @@ Schedule::command('emails:mailru-guard')
     ->timezone('Europe/Moscow')
     ->withoutOverlapping();
 
+// Автомат «домен ящиков → почтовая служба получателя» (17.12.2026): оценка до плана дня; контрольные письма — по понедельникам
+// до неё. EMAILS_ROUTE_GUARD=watch — только показывает (работает ручной список выше), on — управляет сам.
+Schedule::command('emails:route-probe')
+    ->weeklyOn(1, '06:15')
+    ->timezone('Europe/Moscow')
+    ->withoutOverlapping()
+    ->runInBackground();
+Schedule::command('emails:route-guard')
+    ->dailyAt('06:52')
+    ->timezone('Europe/Moscow')
+    ->withoutOverlapping();
+
 // Выпуск отсрочек по капасити прогрева (Phase 3b): остатки батчей, не влезшие в
 // дневные лимиты (sender_capacity), и адресаты, снятые при бане ящика
 // (ban_containment), — перегенерация другими ящиками, когда лимиты освободились.
