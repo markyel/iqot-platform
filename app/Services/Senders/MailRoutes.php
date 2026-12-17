@@ -11,10 +11,12 @@ use Illuminate\Support\Facades\DB;
 /**
  * Автомат «домен ящиков → почтовая служба получателя» (решение владельца 17.12.2026, вместо ручного списка Mail.ru).
  *
- * Один и тот же домен у разных служб живёт по-разному: REG.RU отклоняет письма старых .ru-доменов (77% отказов), Яндекс
- * молча кладёт письма доменов Sprinthost в «Спам» (отказов ноль, ответов вдвое меньше). Каждую ночь пара «домен → служба»
- * оценивается по трём признакам: спам-отказы, доля ответов против других наших доменов у той же службы, контрольные
- * письма (emails:route-probe). Плохая пара — пауза 14 дней, повторно — 30; после паузы — проба на небольшом числе
+ * Один и тот же домен у разных служб живёт по-разному: Mail.ru отклоняет письма старых .ru-доменов, Яндекс их принимает,
+ * зато молча кладёт в «Спам» письма доменов Sprinthost (отказов ноль, ответов вдвое меньше). Каждую ночь пара «домен →
+ * служба» оценивается по трём признакам: спам-отказы, доля ответов против других наших доменов у той же службы,
+ * контрольные письма (emails:route-probe). Отказ «(ultimately generated from …)» — отклонена копия, которую поставщик
+ * пересылает на другой ящик; само письмо он получил и отвечает, поэтому такие отказы не считаем (17.12.2026: 320 «отказов
+ * REG.RU» дали 6 таких адресов). Плохая пара — пауза 14 дней, повторно — 30; после паузы — проба на небольшом числе
  * поставщиков и возврат. Паузы исполняет готовый механизм SenderPauses (ключ route:<домен>): его учитывают план дня,
  * мониторинг, запись писем и диспетчер.
  *
@@ -74,6 +76,9 @@ class MailRoutes
             $stats[$r->service] ??= [];
         }
 
+        $suppliers = $this->suppliersByService();
+        $workDays = max(1, (int) ($cfg['window_days'] ?? 21) * 5 / 7);
+
         $services = [];
         $changes = [];
         foreach ($stats as $service => $byDomain) {
@@ -88,7 +93,11 @@ class MailRoutes
                 }
             }
             $letters = array_sum(array_column($byDomain, 'n'));
-            $j = self::judge($byDomain, $watchOnly, $probes[$service] ?? [], $boxes, $stopped, $cfg);
+            // Ящик пишет поставщику раз в 7 дней: чтобы разнести письма службы в день, ящиков нужно не меньше этого (с запасом ×1,5).
+            $own = array_sum(array_column(array_diff_key($byDomain, $watchOnly), 'n')) / $workDays;
+            $need = (int) ceil(1.5 * $own * 7 / max(1, count($suppliers[$service] ?? [])));
+            $j = self::judge($byDomain, $watchOnly, $probes[$service] ?? [], $boxes, $stopped,
+                ['min_mailboxes' => max((int) ($cfg['min_mailboxes'] ?? 5), $need)] + $cfg);
             foreach ($j['rows'] as $domain => $row) {
                 $route = $routes[$domain . '|' . $service] ?? null;
                 $next = isset($watchOnly[$domain]) ? null
@@ -102,6 +111,7 @@ class MailRoutes
                     }
                 }
                 $status = $next['status'] ?? ($route->status ?? 'active');
+                unset($j['rows'][$domain]['spam_to']);
                 $j['rows'][$domain] += ['boxes' => $boxes[$domain] ?? 0, 'watch_only' => isset($watchOnly[$domain]),
                     'probe' => ($probes[$service][$domain] ?? [])[0] ?? null, 'status' => $status,
                     'until' => $next !== null ? ($next['paused_until'] ?? null) : ($route->paused_until ?? null),
@@ -112,7 +122,7 @@ class MailRoutes
         uasort($services, fn ($a, $b) => $b['letters'] <=> $a['letters']);
 
         $snapshot = ['at' => $now->toIso8601String(), 'mode' => $dry ? 'watch' : self::mode(), 'services' => $services, 'changes' => $changes,
-            'enforced' => $apply ? $this->enforce((int) ($cfg['trial_suppliers'] ?? 15)) : null];
+            'enforced' => $apply ? $this->enforce($suppliers, (int) ($cfg['trial_suppliers'] ?? 15)) : null];
         if (!$dry) {
             Cache::forever(self::SNAPSHOT, $snapshot);
         }
@@ -123,7 +133,8 @@ class MailRoutes
     /**
      * Оценка доменов у одной почтовой службы.
      *
-     * @param array<string,array{n:int,spam:int,aged:int,replied:int}> $byDomain письма за окно; aged/replied — у которых было время на ответ
+     * @param array<string,array{n:int,spam:int,aged:int,replied:int,spam_to?:array<int,string>}> $byDomain письма за окно;
+     *        aged/replied — у которых было время на ответ; spam_to — адреса, чьи серверы отклонили письмо как спам
      * @param array<string,true> $watchOnly домены, которые только показываем (в эталон не входят)
      * @param array<string,array<int,string>> $probes домен → результаты контрольных писем, последние первыми
      * @param array<string,int> $boxes рабочих ящиков общего пула на домене
@@ -138,7 +149,8 @@ class MailRoutes
             $share = $s['n'] > 0 ? 100 * $s['spam'] / $s['n'] : 0.0;
             $rows[$d] = $s + ['spam_pct' => round($share, 1), 'reply_pct' => $s['aged'] > 0 ? round(100 * $s['replied'] / $s['aged'], 1) : null,
                 'verdict' => 'ok', 'reason' => null];
-            if ($s['n'] >= (int) ($cfg['min_letters_spam'] ?? 8) && $s['spam'] >= 3 && $share >= $spamPct) {
+            // Отказы одного-двух адресов — их личный фильтр, а не решение службы.
+            if ($s['n'] >= (int) ($cfg['min_letters_spam'] ?? 8) && count(array_unique($s['spam_to'] ?? [])) >= 3 && $share >= $spamPct) {
                 $rows[$d]['verdict'] = 'bad';
                 $rows[$d]['reason'] = sprintf('отклоняют как спам: %d из %d', $s['spam'], $s['n']);
             }
@@ -147,8 +159,9 @@ class MailRoutes
         // Служба отказывает почти всем нашим доменам: смена ящика не поможет, паузы бессмысленны.
         $n = array_sum(array_column($byDomain, 'n'));
         $spam = array_sum(array_column($byDomain, 'spam'));
+        $refusers = count(array_unique(array_merge([], ...array_values(array_map(fn ($s) => $s['spam_to'] ?? [], $byDomain)))));
         $clean = array_filter($rows, fn ($r) => $r['n'] >= 15 && $r['spam_pct'] < $spamPct);
-        if ($n >= 30 && $spam / $n >= 0.15 && $clean === []) {
+        if ($n >= 30 && $spam / $n >= 0.15 && $refusers >= 3 && $clean === []) {
             foreach ($rows as $d => $r) {
                 $rows[$d]['verdict'] = 'ok';
             }
@@ -165,9 +178,9 @@ class MailRoutes
                 if ($r['verdict'] === 'bad' || $r['aged'] < $minAged) {
                     continue;
                 }
-                [$bn, $br] = self::benchmark($rows, $watchOnly, (string) $d);
-                if ($bn < 150 || $br / $bn < 0.08) {
-                    continue;
+                [$bn, $br, $bd] = self::benchmark($rows, $watchOnly, (string) $d);
+                if ($bn < 300 || $bd < 3 || $br / $bn < 0.08) {
+                    continue; // сравнивать не с чем: один-два домена — не «обычная» доля ответов службы
                 }
                 $p = $r['replied'] / $r['aged'];
                 $b = $br / $bn;
@@ -212,18 +225,19 @@ class MailRoutes
         return ['closed' => false, 'bench' => $bench, 'rows' => $rows, 'short' => $short];
     }
 
-    /** @return array{0:int,1:int} письма и ответы эталонных доменов службы, кроме $except */
+    /** @return array{0:int,1:int,2:int} письма, ответы и число эталонных доменов службы, кроме $except */
     private static function benchmark(array $rows, array $watchOnly, ?string $except): array
     {
-        $n = $r = 0;
+        $n = $r = $domains = 0;
         foreach ($rows as $d => $x) {
             if ($d !== $except && $x['verdict'] !== 'bad' && !isset($watchOnly[$d])) {
                 $n += $x['aged'];
                 $r += $x['replied'];
+                $domains += $x['aged'] >= 15 ? 1 : 0;
             }
         }
 
-        return [$n, $r];
+        return [$n, $r, $domains];
     }
 
     /**
@@ -283,17 +297,14 @@ class MailRoutes
      * Паузы «поставщик × домен» и снятие писем, уже стоящих в очереди (иначе ждали бы конца паузы). Отменённое письмо
      * освобождает пару «позиция × поставщик»: план дня спросит с другого домена (как у прежнего гварда Mail.ru).
      *
+     * @param array<string,array<int,string>> $byService служба → поставщик → адрес
      * @return array{pairs:int, cancelled:int}
      */
-    private function enforce(int $trialSuppliers): array
+    private function enforce(array $byService, int $trialSuppliers): array
     {
         $db = DB::connection(self::CONN);
         $now = now()->startOfSecond();
         $until = $now->copy()->addDays(3)->toDateTimeString(); // продлевается каждую ночь; автомат встал — пауза кончится сама
-        $byService = [];
-        foreach ($db->table('suppliers')->where('is_active', 1)->where('notify_email', 1)->where('email', 'like', '%@%')->get(['id', 'email']) as $s) {
-            $byService[MailService::of((string) $s->email)][(int) $s->id] = mb_strtolower(trim((string) $s->email));
-        }
         $pairs = $cancelled = 0;
         foreach (DB::table('mail_routes')->whereIn('status', ['paused', 'trial'])->get() as $r) {
             $targets = $byService[$r->service] ?? [];
@@ -323,6 +334,17 @@ class MailRoutes
         $db->table('supplier_sender_pauses')->where('pause_key', 'like', 'route:%')->where('updated_at', '<', $now)->delete();
 
         return ['pairs' => $pairs, 'cancelled' => $cancelled];
+    }
+
+    /** @return array<string,array<int,string>> служба → поставщик → адрес */
+    private function suppliersByService(): array
+    {
+        $out = [];
+        foreach (DB::connection(self::CONN)->table('suppliers')->where('is_active', 1)->where('notify_email', 1)->where('email', 'like', '%@%')->get(['id', 'email']) as $s) {
+            $out[MailService::of((string) $s->email)][(int) $s->id] = mb_strtolower(trim((string) $s->email));
+        }
+
+        return $out;
     }
 
     /** @return array<string,object> «домен|служба» → строка mail_routes; ручной список Mail.ru — начальное состояние */
@@ -405,11 +427,13 @@ class MailRoutes
         }
         foreach ($db->table('unidentified_emails as u')->join('senders as s', 's.id', '=', 'u.sender_id')
             ->where('u.reason', 'bounce')->where('u.bounce_reason', 'spam')->where('u.created_at', '>=', $since)->whereNotNull('u.failed_recipient')
-            ->selectRaw("LOWER(SUBSTRING_INDEX(s.email, '@', -1)) fd, LOWER(SUBSTRING_INDEX(u.failed_recipient, '@', -1)) td, DATE(u.created_at) day, COUNT(*) c")
-            ->groupBy('fd', 'td', 'day')->get() as $r) {
-            $svc = MailService::of((string) $r->td);
+            ->where('u.body_text', 'not like', '%ultimately generated from%') // отклонена копия при пересылке, не само письмо
+            ->selectRaw("LOWER(SUBSTRING_INDEX(s.email, '@', -1)) fd, LOWER(u.failed_recipient) fr, DATE(u.created_at) day, COUNT(*) c")
+            ->groupBy('fd', 'fr', 'day')->get() as $r) {
+            $svc = MailService::of((string) $r->fr);
             if (!$skip($r->fd, $svc, (string) $r->day) && isset($out[$svc][$r->fd])) {
                 $out[$svc][$r->fd]['spam'] += (int) $r->c;
+                $out[$svc][$r->fd]['spam_to'][] = (string) $r->fr;
             }
         }
 

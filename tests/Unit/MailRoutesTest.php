@@ -9,9 +9,10 @@ use Tests\TestCase;
 
 class MailRoutesTest extends TestCase
 {
-    private static function d(int $n, int $spam, float $reply): array
+    private static function d(int $n, int $spam, float $reply, int $refusers = 5): array
     {
-        return ['n' => $n, 'spam' => $spam, 'aged' => $n, 'replied' => (int) round($n * $reply)];
+        return ['n' => $n, 'spam' => $spam, 'aged' => $n, 'replied' => (int) round($n * $reply),
+            'spam_to' => array_map(fn ($i) => "a{$i}@x.ru", range(1, max(1, min($spam, $refusers))))];
     }
 
     private static function verdicts(array $j): array
@@ -35,6 +36,25 @@ class MailRoutesTest extends TestCase
             [], [], ['old.ru' => 5, 'few.ru' => 1, 'good.ru' => 6, 'good2.ru' => 4], [], []);
         $this->assertSame(['old.ru' => 'bad', 'few.ru' => 'ok', 'good.ru' => 'ok'], self::verdicts($j));
         $this->assertFalse($j['closed']);
+    }
+
+    /** Один адрес с личным фильтром — не решение службы (stableserver.net 17.12.2026: 112 отказов от одного поставщика). */
+    public function test_single_refuser_is_not_a_service_decision(): void
+    {
+        $j = MailRoutes::judge(['a.ru' => self::d(40, 38, 0, 1), 'b.ru' => self::d(40, 36, 0, 1)], [], [], ['a.ru' => 5, 'b.ru' => 5, 'c.ru' => 9], [], []);
+        $this->assertFalse($j['closed']);
+        $this->assertSame(['a.ru' => 'ok', 'b.ru' => 'ok'], self::verdicts($j));
+    }
+
+    /** Mail.ru 17.12.2026: без tocorpmail.site остаётся один крупный домен — эталона для него нет, а ящиков мало. */
+    public function test_needs_several_domains_to_compare_and_enough_mailboxes(): void
+    {
+        $by = ['eespc.ru' => self::d(421, 0, 0.171), 'tocorpmail.site' => self::d(584, 14, 0.104), 'stroy-lift.ru' => self::d(114, 0, 0.298), 'doclift.ru' => self::d(27, 0, 0.37), '24tavily.ru' => self::d(31, 0, 0.065)];
+        $boxes = ['eespc.ru' => 4, 'tocorpmail.site' => 6, 'stroy-lift.ru' => 1, 'doclift.ru' => 1];
+        $v = fn (int $need) => self::verdicts(MailRoutes::judge($by, [], [], $boxes, [], ['min_mailboxes' => $need]));
+        $this->assertSame('bad', $v(5)['tocorpmail.site']);
+        $this->assertSame('ok', $v(5)['eespc.ru']);
+        $this->assertSame('kept', $v(9)['tocorpmail.site']);
     }
 
     /** Данные 17.12.2026: Яндекс отказов не даёт, но письма Sprinthost лежат в «Спаме». */
