@@ -372,6 +372,35 @@ class DayPlanAssigner
         return $plan;
     }
 
+    /**
+     * Один ящик на всех и одно письмо поставщику: все его позиции — в этом письме, до $maxPerEmail (анонимная заявка,
+     * 25.12.2026). Позиции одной заявки совместимы всегда; если поставщику нужно больше, чем входит, вперёд идут позиции
+     * с меньшим подбором — им больше не у кого спросить.
+     *
+     * @return array<int,array{supplier_id:int,sender_id:int,item_ids:array<int,int>,order:int,phase:string}>
+     */
+    public function planOneLetterEach(array $positions, array $pool, array $relevant, array $compatible, array $supplierEmail, array $senderCaps,
+        array $recipientCaps, array $senderRecent, int $maxPerEmail): array
+    {
+        $senderId = (int) array_key_first($senderCaps);
+        $byRequest = [];
+        foreach ($positions as $id => $m) {
+            $byRequest[(int) $m['request_id']][] = (int) $id;
+        }
+        foreach ($positions as $id => &$m) {
+            // Кому ящик писал за неделю, письма не получат — в счёт подбора не идут.
+            $pool[$id] = array_values(array_filter($pool[$id] ?? [], fn ($s) => !isset($senderRecent[$senderId . '|' . mb_strtolower(trim((string) ($supplierEmail[$s] ?? '')))])));
+            $m['urgency'] = (float) ($m['urgency'] ?? 0) + 0.9 / (1 + count($pool[$id]));
+            $compatible[$id] = array_values(array_unique(array_merge($compatible[$id] ?? [], array_diff($byRequest[(int) $m['request_id']], [(int) $id]))));
+        }
+        unset($m);
+        $dropped = 0;
+        $stats = null;
+
+        return $this->plan($positions, $pool, $relevant, $compatible, $supplierEmail, $senderCaps,
+            array_map(fn ($c) => min(1, max(0, (int) $c)), $recipientCaps), [], $maxPerEmail, $dropped, $stats);
+    }
+
     /** Совместима ли позиция со ВСЕМИ позициями конверта (аффинность симметрична). */
     /** Позиция и все позиции письма — одна однотипная группа (HomogeneousKey). */
     private function sameHomogeneousGroup(int $item, array $envelopeItems, array $homogeneous): bool

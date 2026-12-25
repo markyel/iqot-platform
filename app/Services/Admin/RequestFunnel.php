@@ -5,9 +5,10 @@ namespace App\Services\Admin;
 use App\Services\AliasExp\AliasBranch;
 use App\Services\Generate\CampaignItemGrouper;
 use App\Services\Generate\CampaignSupplierSelector;
+use App\Services\Generate\ItemSiteLog;
 use App\Services\Generate\PoolBoost;
 use App\Services\Generate\PositionCoverage;
-use App\Services\Generate\SupplierTargetingService;
+use App\Services\Generate\SiteSuppliers;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -45,7 +46,14 @@ class RequestFunnel
         $emailed = $coverage->emailedSuppliersPerItem($ids);
         $letters = $this->letters($ids);
         $pools = $this->pools($items);
-        $sites = $this->sites($items, $pools, $emailed);
+        // Плюс поставщики из базы, у которых позиция нашлась на сайте, — как в плане дня.
+        $siteSuppliers = new SiteSuppliers();
+        $bySite = $siteSuppliers->forItems($items->mapWithKeys(fn ($i) => [(int) $i->id => ['product_type_id' => $i->product_type_id, 'domain_id' => $i->domain_id]])->all(),
+            ItemSiteLog::hosts($ids), array_map(fn ($iid) => array_merge($pools[$iid], $emailed[$iid] ?? []), array_combine($ids, $ids)));
+        foreach ($bySite as $iid => $extra) {
+            $pools[$iid] = array_values(array_unique(array_merge($pools[$iid], array_keys($extra))));
+        }
+        $sites = $this->sites($items, $pools, $emailed, $siteSuppliers);
         $types = $db->table('product_types')->whereIn('id', $items->pluck('product_type_id')->filter()->unique())->pluck('name', 'id');
         $domains = $db->table('application_domains')->whereIn('id', $items->pluck('domain_id')->filter()->unique())->pluck('name', 'id');
 
@@ -58,10 +66,11 @@ class RequestFunnel
         }
         $names = $db->table('suppliers')->whereIn('id', array_unique(array_merge(...array_values($left))) ?: [0])->get(['id', 'name', 'email'])->keyBy('id');
 
-        // Анонимная заявка: один ящик на всю заявку, а он пишет поставщику раз в неделю и по одной позиции — позиции делят
-        // одних и тех же поставщиков, и за один план каждому достанется только одна из них.
+        // Анонимная заявка: один ящик на всю заявку, он пишет поставщику раз в неделю, в письме — до $perLetter позиций.
+        // Нужен большему числу позиций — остальные ждут следующего письма.
+        $perLetter = max(1, (int) config('services.email_planner.dayplan_anonymous_per_email', 4));
         $wanted = [];
-        if ($req->send_mode === 'anonymous' && (int) config('services.email_planner.dayplan_max_per_email', 4) === 1) {
+        if ($req->send_mode === 'anonymous') {
             foreach ($left as $iid => $sids) {
                 if ($req->max_reach || (int) ($priced[$iid] ?? 0) < $target) {
                     foreach ($sids as $sid) {
@@ -91,7 +100,7 @@ class RequestFunnel
                 'type' => $types[$i->product_type_id] ?? null, 'domain' => $domains[$i->domain_id] ?? null,
                 'pool' => count(array_unique(array_merge($pools[$iid], $emailed[$iid] ?? []))),
                 'left' => count($waiting), 'left_rotation' => count(array_filter($waiting, fn ($w) => $w['rotation'])),
-                'left_shared' => count(array_filter($waiting, fn ($w) => !$w['rotation'] && ($wanted[$w['id']] ?? 0) > 1)), 'waiting' => $waiting,
+                'left_shared' => count(array_filter($waiting, fn ($w) => !$w['rotation'] && ($wanted[$w['id']] ?? 0) > $perLetter)), 'waiting' => $waiting,
                 'sent' => $count(fn ($x) => $x['sent']), 'pending' => $count(fn ($x) => $x['kind'] === 'pending'),
                 'failed' => $count(fn ($x) => in_array($x['kind'], ['error', 'cancelled'], true)),
                 'replied' => $count(fn ($x) => $x['replied']), 'rejected' => $count(fn ($x) => $x['kind'] === 'rejection'),
@@ -154,8 +163,7 @@ class RequestFunnel
             }
             $rot = $r['left_rotation'] > 0 ? ", ещё {$r['left_rotation']} ждут 7 дней после прошлого письма с этого ящика" : '';
 
-            $shared = $r['left_shared'] > 0 ? ' ' . ($r['left_shared'] === $free ? 'Их' : "Из них {$r['left_shared']}")
-                . ' делят несколько позиций заявки: ящик заявки пишет поставщику раз в 7 дней и об одной позиции, поэтому письмо может уйти позже.' : '';
+            $shared = $r['left_shared'] > 0 ? " Из них {$r['left_shared']} нужны сразу многим позициям заявки: в одно письмо все не войдут, остальные — через 7 дней." : '';
 
             return $out($tone, $lead . "Осталось спросить {$free} — в плане {$r['next']}{$rot}.{$shared}");
         }
@@ -276,7 +284,7 @@ class RequestFunnel
      *
      * @return array<int,array{total:int,groups:array<string,array<int,array{host:string,url:string,name:?string,note:?string}>>}>
      */
-    private function sites($items, array $pools, array $emailed): array
+    private function sites($items, array $pools, array $emailed, SiteSuppliers $siteSuppliers): array
     {
         $out = [];
         foreach ($items as $i) {
@@ -286,32 +294,19 @@ class RequestFunnel
         if ($rows->isEmpty()) {
             return $out;
         }
-        $db = DB::connection(self::R);
-        $svc = SupplierTargetingService::make();
-        $hostMap = $svc->poolHostMap($db->table('suppliers')->pluck('id')->map(fn ($v) => (int) $v)->all());
-        $sidOf = [];
-        foreach ($rows as $r) {
-            $sidOf[$r->id] = $r->supplier_id ? (int) $r->supplier_id : ($hostMap[$r->host] ?? $hostMap[$svc->baseDomain($r->host)] ?? null);
-        }
-        $sids = array_values(array_unique(array_filter($sidOf))) ?: [0];
-        $sup = $db->table('suppliers')->whereIn('id', $sids)->get(['id', 'name', 'email', 'is_active', 'notify_email', 'scope_product_types', 'scope_domains'])->keyBy('id');
-        $links = fn (string $table, string $col) => $db->table($table)->whereIn('supplier_id', $sids)->get(['supplier_id', $col, 'is_included'])
-            ->mapWithKeys(fn ($x) => [$x->supplier_id . '|' . $x->{$col} => (int) $x->is_included])->all();
-        $typeLinks = $links('supplier_product_types', 'product_type_id');
-        $domainLinks = $links('supplier_domains', 'domain_id');
         $byItem = collect($items)->keyBy('id');
-        $trusted = $db->table('supplier_product_types')->whereIn('supplier_id', $sids)->where('is_included', 1)
-            ->where(fn ($q) => $q->whereIn('source', ['manual', 'response_positive'])->orWhere('positive_signals', '>', 0))
-            ->get(['supplier_id', 'product_type_id'])->mapWithKeys(fn ($x) => [$x->supplier_id . '|' . $x->product_type_id => true])->all();
-        $gated = [];
-        foreach ($byItem->pluck('product_type_id')->filter()->unique() as $type) {
-            // По одному, как в подборе: порог «проверенных» считается на тип.
-            $gated[(int) $type] = (new CampaignSupplierSelector())->gatedTypes([(int) $type]) !== [];
+        $idsOf = [];
+        foreach ($rows as $r) {
+            $idsOf[$r->id] = array_values(array_unique(array_merge($r->supplier_id ? [(int) $r->supplier_id] : [], $siteSuppliers->byHost($r->host))));
         }
+        $sids = array_values(array_unique(array_merge([], ...array_values($idsOf)))) ?: [0];
+        $sup = DB::connection(self::R)->table('suppliers')->whereIn('id', $sids)->get(['id', 'name', 'email', 'is_active', 'notify_email'])->keyBy('id');
+        [$noType, $noDomain] = $siteSuppliers->refused($sids);
 
         foreach ($rows as $r) {
             $iid = (int) $r->request_item_id;
-            $sid = $sidOf[$r->id];
+            // Компания бывает заведена несколькими записями: показываем ту, что опрошена или в подборе.
+            $sid = array_values(array_intersect($idsOf[$r->id], $emailed[$iid] ?? []))[0] ?? array_values(array_intersect($idsOf[$r->id], $pools[$iid]))[0] ?? $idsOf[$r->id][0] ?? null;
             $s = $sid ? $sup->get($sid) : null;
             $note = null;
             if ($s && in_array($sid, $emailed[$iid] ?? [], true)) {
@@ -321,8 +316,7 @@ class RequestFunnel
             } elseif ($s) {
                 $group = 'outside';
                 $it = $byItem[$iid];
-                $note = self::outsideReason($s, $typeLinks[$sid . '|' . $it->product_type_id] ?? null, $domainLinks[$sid . '|' . $it->domain_id] ?? null,
-                    ($gated[(int) $it->product_type_id] ?? false) && !isset($trusted[$sid . '|' . $it->product_type_id]));
+                $note = self::outsideReason($s, isset($noType[$sid . '|' . $it->product_type_id]), isset($noDomain[$sid . '|' . $it->domain_id]), $r->check_status === 'rejected');
             } else {
                 [$group, $note] = self::checkGroup($r->check_status, $r->check_reason, (string) $r->updated_at);
             }
@@ -334,23 +328,15 @@ class RequestFunnel
     }
 
     /** Почему известный поставщик, у которого нашёлся товар, не попал в подбор. */
-    public static function outsideReason(object $s, ?int $typeLink, ?int $domainLink, bool $gated = false): string
+    public static function outsideReason(object $s, bool $refusedType, bool $refusedDomain, bool $siteRejected): string
     {
-        if ((int) $s->is_active !== 1 || (int) $s->notify_email !== 1) {
-            return 'выключен';
-        }
-        if (trim((string) $s->email) === '') {
-            return 'нет почты';
-        }
-        $type = $typeLink === 1 || ($typeLink === null && $s->scope_product_types === 'all');
-        $domain = $domainLink === 1 || ($domainLink === null && $s->scope_domains === 'all');
-
         return match (true) {
-            !$type && !$domain => 'не привязан к типу товара и области',
-            !$type => $typeLink === 0 ? 'тип товара исключён по отказам или вручную' : 'не привязан к типу товара',
-            !$domain => $domainLink === 0 ? 'область не подтверждена' : 'не привязан к области',
-            $gated && $typeLink === 1 => 'новый: цен ещё не давал, а по этому типу пишем только проверенным',
-            default => 'пауза, отписка или запрет адреса',
+            (int) $s->is_active !== 1 || (int) $s->notify_email !== 1 => 'выключен',
+            trim((string) $s->email) === '' => 'нет почты',
+            $refusedType => 'отказывался от этого типа товара или исключён вручную',
+            $refusedDomain => 'отказывался от этой области или исключён вручную',
+            $siteRejected => 'сайт проверен: товаром не торгует',
+            default => 'пауза, запрет адреса или та же компания уже в подборе',
         };
     }
 

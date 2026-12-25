@@ -134,6 +134,18 @@ class CampaignSupplierSelector
         return [$wave1, $expansion];
     }
 
+    /** Кому из этих поставщиков вообще можно писать (без проверки типа и области). @param array<int,int> $ids @return array<int,int> */
+    public function mailable(array $ids): array
+    {
+        $query = DB::connection(self::CONN)->table('suppliers as s')->whereIn('s.id', $ids)
+            ->where('s.is_active', 1)->where('s.notify_email', 1)->whereRaw("TRIM(COALESCE(s.email, '')) <> ''");
+        $this->excludeBlockedDomains($query);
+        $this->excludeBlockedRecipients($query);
+        $this->excludePaused($query);
+
+        return $query->pluck('s.id')->map(fn ($v) => (int) $v)->all();
+    }
+
     /**
      * @return array<int,object>
      */
@@ -164,7 +176,7 @@ class CampaignSupplierSelector
         $typeIds = $this->intList($batch->productTypeIds);
         if (!empty($typeIds)) {
             $in = implode(',', $typeIds);
-            $incExists = $this->includedExistsSql($typeIds);
+            $incExists = $this->includedExistsSql($typeIds, $domainIds);
             $query->where(function ($q) use ($in, $incExists) {
                 $q->where(function ($q2) use ($in) {
                     $q2->where('s.scope_product_types', 'all')
@@ -184,14 +196,15 @@ class CampaignSupplierSelector
      * в thin-темах — как было. frozen (is_included=0) исключён в обоих режимах.
      *
      * @param array<int,int> $typeIds
+     * @param array<int,int> $domainIds
      */
-    private function includedExistsSql(array $typeIds): string
+    private function includedExistsSql(array $typeIds, array $domainIds = []): string
     {
         $in = implode(',', $typeIds);
         if (!$this->karmaEnabled()) {
             return "EXISTS (SELECT 1 FROM supplier_product_types spt WHERE spt.supplier_id = s.id AND spt.product_type_id IN ($in) AND spt.is_included = 1)";
         }
-        $rich = $this->richProductTypes($typeIds);
+        $rich = $this->richProductTypes($typeIds, $domainIds);
         $thin = array_values(array_diff($typeIds, $rich));
         $richIn = implode(',', $rich !== [] ? $rich : [0]);
         $thinIn = implode(',', $thin !== [] ? $thin : [0]);
@@ -205,37 +218,39 @@ class CampaignSupplierSelector
      * Подмножество типов, где trusted-поставщиков (ответивших/manual) >= порога → тема
      * «проработанная» (rich): probation-кандидатов в общий пул не пускаем. Кэш 10 мин —
      * в одном прогоне плана селектор зовётся многократно по тем же типам.
+     * Проверенных считаем в области позиции (25.12.2026, решение владельца): 36 лифтовых поставщиков реле закрывали
+     * тип для новых поставщиков общепромышленной области, где проверенных было трое.
      *
      * @param array<int,int> $typeIds
+     * @param array<int,int> $domainIds
      * @return array<int,int>
      */
-    private function richProductTypes(array $typeIds): array
+    private function richProductTypes(array $typeIds, array $domainIds = []): array
     {
         if ($typeIds === []) {
             return [];
         }
         $min = max(1, (int) config('services.email_pool.karma_regime_rich_min', 30));
         sort($typeIds);
-        $key = 'pool:rich_types:' . md5(implode(',', $typeIds)) . ':' . $min;
+        sort($domainIds);
+        $key = 'pool:rich_types:' . md5(implode(',', $typeIds) . '|' . implode(',', $domainIds)) . ':' . $min;
 
-        return Cache::remember($key, now()->addMinutes(10), function () use ($typeIds, $min) {
+        return Cache::remember($key, now()->addMinutes(10), function () use ($typeIds, $domainIds, $min) {
             $in = implode(',', $typeIds);
+            $dom = implode(',', $domainIds);
+            $inDomain = $dom === '' ? '' : "AND (EXISTS (SELECT 1 FROM supplier_domains sd WHERE sd.supplier_id = s.id AND sd.domain_id IN ($dom) AND sd.is_included = 1) "
+                . "OR (s.scope_domains = 'all' AND NOT EXISTS (SELECT 1 FROM supplier_domains sd WHERE sd.supplier_id = s.id AND sd.domain_id IN ($dom) AND sd.is_included = 0))) ";
             $rows = DB::connection(self::CONN)->select(
                 "SELECT spt.product_type_id AS pt FROM supplier_product_types spt "
                 . "JOIN suppliers s ON s.id = spt.supplier_id "
                 . "WHERE spt.product_type_id IN ($in) AND s.is_active = 1 AND spt.is_included = 1 "
                 . "AND (spt.source IN ('manual','response_positive') OR spt.positive_signals > 0) "
+                . $inDomain
                 . "GROUP BY spt.product_type_id HAVING COUNT(DISTINCT spt.supplier_id) >= $min"
             );
 
             return array_map(static fn ($r) => (int) $r->pt, $rows);
         });
-    }
-
-    /** Типы, куда поставщиков без единого ответа с ценой не пускают (карма-гейт), — для пояснений в админке. @return array<int,int> */
-    public function gatedTypes(array $typeIds): array
-    {
-        return $this->karmaEnabled() ? $this->richProductTypes($this->intList($typeIds)) : [];
     }
 
     private function karmaEnabled(): bool

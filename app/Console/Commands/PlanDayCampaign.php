@@ -166,6 +166,7 @@ class PlanDayCampaign extends Command
         $selector = new CampaignSupplierSelector();
 
         $poolMap = [];        // itemId => [supplierId] (остаточный пул)
+        $emailedMap = [];     // itemId => [supplierId] кому уже писали
         $emailedCount = [];   // itemId => скольким поставщикам уже писали (ветка «ящик на батч» берёт только 0)
         $supplierEmail = [];  // supplierId => email
 
@@ -186,6 +187,7 @@ class PlanDayCampaign extends Command
                     continue;
                 }
                 $emailed = $coverage->emailedSuppliersPerItem([$iid])[$iid] ?? [];
+                $emailedMap[$iid] = $emailed;
                 $emailedCount[$iid] = count($emailed);
                 $poolMap[$iid] = $coverage->remainingPool($supIds, $emailed);
             }
@@ -205,6 +207,9 @@ class PlanDayCampaign extends Command
             $svc = SupplierTargetingService::make();
             $ttlDays = max(0, (int) config('services.email_planner.dayplan_yandex_cache_days', 3));
             $failStreak = 0;
+            $siteSuppliers = new \App\Services\Generate\SiteSuppliers();
+            $storedHosts = \App\Services\Generate\ItemSiteLog::hosts(array_keys($itemRows));
+            $siteAdded = 0;
             foreach ($itemRows as $iid => $it) {
                 $poolIds = $poolMap[$iid] ?? [];
                 // Пустой пул — тоже ищем (09.12.2026, REQ-20261209-3813: болт, под который в базе нет поставщиков, —
@@ -240,8 +245,19 @@ class PlanDayCampaign extends Command
                 if (!$dry) {
                     \App\Services\Generate\ItemSiteLog::found((int) ($positions[$iid]['request_id'] ?? 0), (int) $iid, $found);
                 }
+                // Наш поставщик, у которого товар нашёлся на сайте, — в пул позиции и без привязки к её типу/области.
+                $rejectedHosts = array_flip(\App\Services\Generate\ItemSiteLog::rejectedHosts((int) $iid));
+                $hosts = array_filter(array_merge(array_column($found, 'host'), $storedHosts[$iid] ?? []), fn ($h) => !isset($rejectedHosts[$h]));
+                $extra = $siteSuppliers->forItems([$iid => ['product_type_id' => $it['product_type_id'] ?? null, 'domain_id' => $it['domain_id'] ?? null]],
+                    [$iid => $hosts], [$iid => array_merge($poolIds, $emailedMap[$iid] ?? [])])[$iid] ?? [];
+                if ($extra !== []) {
+                    $supplierEmail += $extra;
+                    $poolIds = $poolMap[$iid] = array_values(array_unique(array_merge($poolIds, array_keys($extra))));
+                    $siteAdded += count($extra);
+                }
                 $match = $svc->matchPool($found, $poolIds);
                 $rel = array_map('intval', array_merge((array) ($match['tier1'] ?? []), (array) ($match['tier2'] ?? [])));
+                $rel = array_merge($rel, array_keys($extra));
                 if ($rel !== []) {
                     $relFlip = array_flip($rel);
                     $relevantMap[$iid] = array_values(array_filter($poolIds, static fn ($s) => isset($relFlip[(int) $s])));
@@ -255,6 +271,10 @@ class PlanDayCampaign extends Command
                     }
                 }
             }
+        }
+
+        if ($yandexOn) {
+            $this->line("  [САЙТЫ] поставщиков из базы, у которых товар нашёлся на сайте, добавлено в подбор: {$siteAdded}");
         }
 
         // 2c. Ветка «ящик на батч» (docs/alias-mailbox-design.md): позиции, отданные ей раньше, основная ветка
@@ -415,6 +435,8 @@ class PlanDayCampaign extends Command
         $dispatched = 0;
         if ((bool) config('services.email_planner.dayplan_discovery', true) && $discoveryCands !== []) {
             $maxDisc = max(0, (int) config('services.email_planner.dayplan_discovery_max', 30));
+            $discoveryCands = \App\Services\Generate\ItemSiteLog::fairOrder($discoveryCands,
+                \App\Services\Generate\ItemSiteLog::checkedInVain(array_map('strval', array_keys($discoveryCands))));
             foreach ($maxDisc > 0 ? array_slice($discoveryCands, $maxDisc) : [] as $cand) {
                 \App\Services\Generate\ItemSiteLog::mark((string) $cand['url'], (int) $cand['product_type_id'], 'limit');
             }
@@ -796,8 +818,15 @@ class PlanDayCampaign extends Command
             }
             $d0 = 0;
             $st0 = [];
-            $sub = (new DayPlanAssigner())->plan($items, $poolMap, $relevantMap, $affinity, $supplierEmail, [$sid => $cap], $recipientCaps,
-                $isPersonal ? [] : $senderRecent, $maxPerEmail, $d0, $st0, $densify, $adaptiveK, $homogeneous, $maxHomogeneous, $isPersonal);
+            if ($isPersonal) {
+                $sub = (new DayPlanAssigner())->plan($items, $poolMap, $relevantMap, $affinity, $supplierEmail, [$sid => $cap], $recipientCaps,
+                    [], $maxPerEmail, $d0, $st0, $densify, $adaptiveK, $homogeneous, $maxHomogeneous, true);
+            } else {
+                // Анонимная заявка: ящик пишет поставщику раз в неделю, поэтому её позиции для него — в одно письмо
+                // (25.12.2026, решение владельца), а не по одной: остальные ждали бы неделю.
+                $sub = (new DayPlanAssigner())->planOneLetterEach($items, $poolMap, $relevantMap, $affinity, $supplierEmail, [$sid => $cap],
+                    $recipientCaps, $senderRecent, max(1, (int) config('services.email_planner.dayplan_anonymous_per_email', 4)));
+            }
             foreach ($sub as $p) {
                 $email = (string) ($supplierEmail[$p['supplier_id']] ?? '');
                 if (isset($recipientCaps[$email])) {

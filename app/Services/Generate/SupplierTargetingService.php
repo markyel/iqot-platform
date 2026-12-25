@@ -220,7 +220,7 @@ class SupplierTargetingService
      * ложно совпадает с ЛЮБЫМ yandex.ru-URL (напр. tr-page.yandex.ru — Яндекс-переводчик).
      * Точное сравнение домена (не подстрока) — чтобы «liftmail.ru» НЕ считался фри-почтой.
      */
-    private function isFreeMailHost(string $h): bool
+    public static function isFreeMailHost(string $h): bool
     {
         static $free = [
             'mail.ru', 'gmail.com', 'yandex.ru', 'ya.ru', 'yandex.by', 'yandex.kz',
@@ -241,7 +241,7 @@ class SupplierTargetingService
         }
         if (!empty($r->email) && preg_match('/@([\w.-]+)$/', (string) $r->email, $m)) {
             $h = $this->normHost($m[1]);
-            if ($h !== '' && !$this->isFreeMailHost($h)) {
+            if ($h !== '' && !self::isFreeMailHost($h)) {
                 return $h;
             }
         }
@@ -419,7 +419,7 @@ class SupplierTargetingService
             // любой yandex.ru-URL, напр. tr-page.yandex.ru — переводчик Яндекса).
             if ($r->email && preg_match('/@([\w.-]+)$/', (string) $r->email, $m)) {
                 $eh = $this->normHost($m[1]);
-                if ($eh !== '' && !$this->isFreeMailHost($eh) && !isset($map[$eh])) {
+                if ($eh !== '' && !self::isFreeMailHost($eh) && !isset($map[$eh])) {
                     $map[$eh] = (int) $r->id;
                 }
             }
