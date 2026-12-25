@@ -99,6 +99,7 @@ class PoolBoost
             if ($searched === 0) {
                 break; // дневной бюджет Яндекса выбран — остальные позиции в следующий прогон
             }
+            ItemSiteLog::found((int) $it->request_id, $iid, $found, 'boost');
             // Сайты уже опрошенных по позиции поставщиков — мимо; остальные (новые и известные вне пула) — на проверку.
             $askedHosts = $svc->poolHostMap(array_map('intval', $emailed[$iid] ?? []));
             $hosts = [];
@@ -116,6 +117,7 @@ class PoolBoost
                 if ((int) ($it->product_type_id ?? 0) <= 0) {
                     break; // без типа товара discovery не заведёт поставщика
                 }
+                ItemSiteLog::mark((string) $url, (int) $it->product_type_id, 'queued');
                 DiscoverFromCampaignJob::dispatch((string) $url, (int) $it->product_type_id,
                     (int) ($it->domain_id ?? 0) > 0 ? (int) $it->domain_id : null, null, (int) $it->request_id);
             }

@@ -123,12 +123,12 @@
 
             <div class="info-item">
                 <div class="info-label">Дата создания</div>
-                <div class="info-value">{{ isset($request['created_at']) ? \Carbon\Carbon::parse($request['created_at'])->format('d.m.Y H:i') : '-' }}</div>
+                <div class="info-value">{{ isset($request['created_at']) ? \Carbon\Carbon::parse($request['created_at'], 'UTC')->timezone('Europe/Moscow')->format('d.m.Y H:i') . ' МСК' : '-' }}</div>
             </div>
 
             <div class="info-item">
                 <div class="info-label">Последнее обновление</div>
-                <div class="info-value">{{ isset($request['updated_at']) ? \Carbon\Carbon::parse($request['updated_at'])->format('d.m.Y H:i') : '-' }}</div>
+                <div class="info-value">{{ isset($request['updated_at']) ? \Carbon\Carbon::parse($request['updated_at'], 'UTC')->timezone('Europe/Moscow')->format('d.m.Y H:i') . ' МСК' : '-' }}</div>
             </div>
 
             <div class="info-item">
@@ -193,6 +193,10 @@
 </div>
 @endif
 
+<!-- Позиции: ход рассылки (или простой список, если его не удалось посчитать) -->
+@if (!empty($funnel['items']))
+    @include('admin.manage.requests._funnel')
+@else
 <!-- Позиции заявки -->
 <div class="card" style="margin-bottom: var(--space-6);">
     <div class="card-header">
@@ -241,42 +245,6 @@
     </div>
 </div>
 
-<!-- Информация о рассылке -->
-@if(!in_array($request['status'] ?? '', ['draft', 'new']))
-<div class="card" style="margin-bottom: var(--space-6);">
-    <div class="card-header">
-        <h3 style="margin: 0; font-size: var(--text-lg); font-weight: 600;">
-            <i data-lucide="send" class="icon-sm" style="display: inline-block; vertical-align: middle; margin-right: var(--space-2);"></i>
-            Информация о рассылке
-        </h3>
-    </div>
-    <div class="card-body">
-        <div class="alert alert-info">
-            <i data-lucide="info" class="icon-sm"></i>
-            <div>
-                <strong>Статус:</strong>
-                @switch($request['status'] ?? '')
-                    @case('active') Активна @break
-                    @case('queued_for_sending') В очереди на отправку @break
-                    @case('emails_sent') Письма отправлены @break
-                    @case('collecting') Сбор ответов @break
-                    @case('responses_received') Ответы получены @break
-                    @case('completed') Завершена @break
-                    @case('cancelled') Отменена @break
-                    @default {{ $request['status'] ?? '-' }}
-                @endswitch
-                <br><br>
-                @if(in_array($request['status'] ?? '', ['active', 'queued_for_sending', 'emails_sent', 'collecting']))
-                    Заявка находится в процессе обработки. Рассылка поставщикам выполняется автоматически каждые 60 минут.
-                @elseif($request['status'] === 'completed')
-                    Заявка завершена. Все ответы собраны.
-                @elseif($request['status'] === 'cancelled')
-                    Заявка отменена.
-                @endif
-            </div>
-        </div>
-    </div>
-</div>
 @endif
 
 <!-- Modal для отмены заявки -->

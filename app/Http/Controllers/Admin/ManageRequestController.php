@@ -224,7 +224,15 @@ class ManageRequestController extends Controller
         $request = $result['request'];
         $request['items'] = $result['items'] ?? [];
 
-        return view('admin.manage.requests.show', compact('request'));
+        // Ход по позициям: подбор, письма, ответы. Не посчиталось — страница открывается с простым списком.
+        try {
+            $funnel = app(\App\Services\Admin\RequestFunnel::class)->forRequest((int) $id);
+        } catch (\Throwable $e) {
+            report($e);
+            $funnel = null;
+        }
+
+        return view('admin.manage.requests.show', compact('request', 'funnel'));
     }
 
     /**

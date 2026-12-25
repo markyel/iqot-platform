@@ -40,6 +40,7 @@ class DiscoverFromCampaignJob implements ShouldQueue
     {
         try {
             $res = $discovery->discoverFromUrl($this->url, $this->productTypeId, $this->domainId);
+            \App\Services\Generate\ItemSiteLog::result($this->url, $this->productTypeId, $res);
 
             // Привязка найденного поставщика к батчу-источнику → волна 2 его подхватит.
             $supplierId = (int) ($res['supplier_id'] ?? 0);
@@ -61,6 +62,7 @@ class DiscoverFromCampaignJob implements ShouldQueue
                 'result' => $res,
             ]);
         } catch (\Throwable $e) {
+            \App\Services\Generate\ItemSiteLog::result($this->url, $this->productTypeId, ['status' => 'failed']);
             Log::warning('DiscoverFromCampaignJob: failed', [
                 'url' => $this->url,
                 'error' => mb_substr($e->getMessage(), 0, 300),

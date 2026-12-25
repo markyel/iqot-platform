@@ -237,6 +237,9 @@ class PlanDayCampaign extends Command
                 if ($found === []) {
                     continue;
                 }
+                if (!$dry) {
+                    \App\Services\Generate\ItemSiteLog::found((int) ($positions[$iid]['request_id'] ?? 0), (int) $iid, $found);
+                }
                 $match = $svc->matchPool($found, $poolIds);
                 $rel = array_map('intval', array_merge((array) ($match['tier1'] ?? []), (array) ($match['tier2'] ?? [])));
                 if ($rel !== []) {
@@ -412,7 +415,11 @@ class PlanDayCampaign extends Command
         $dispatched = 0;
         if ((bool) config('services.email_planner.dayplan_discovery', true) && $discoveryCands !== []) {
             $maxDisc = max(0, (int) config('services.email_planner.dayplan_discovery_max', 30));
+            foreach ($maxDisc > 0 ? array_slice($discoveryCands, $maxDisc) : [] as $cand) {
+                \App\Services\Generate\ItemSiteLog::mark((string) $cand['url'], (int) $cand['product_type_id'], 'limit');
+            }
             foreach (array_slice($discoveryCands, 0, $maxDisc ?: null) as $cand) {
+                \App\Services\Generate\ItemSiteLog::mark((string) $cand['url'], (int) $cand['product_type_id'], 'queued');
                 DiscoverFromCampaignJob::dispatch(
                     (string) $cand['url'],
                     (int) $cand['product_type_id'],
