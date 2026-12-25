@@ -100,7 +100,7 @@ class RequestFunnel
                 'type' => $types[$i->product_type_id] ?? null, 'domain' => $domains[$i->domain_id] ?? null,
                 'pool' => count(array_unique(array_merge($pools[$iid], $emailed[$iid] ?? []))),
                 'left' => count($waiting), 'left_rotation' => count(array_filter($waiting, fn ($w) => $w['rotation'])),
-                'left_shared' => count(array_filter($waiting, fn ($w) => !$w['rotation'] && ($wanted[$w['id']] ?? 0) > $perLetter)), 'waiting' => $waiting,
+                'per_letter' => $perLetter, 'left_shared' => count(array_filter($waiting, fn ($w) => !$w['rotation'] && ($wanted[$w['id']] ?? 0) > $perLetter)), 'waiting' => $waiting,
                 'sent' => $count(fn ($x) => $x['sent']), 'pending' => $count(fn ($x) => $x['kind'] === 'pending'),
                 'failed' => $count(fn ($x) => in_array($x['kind'], ['error', 'cancelled'], true)),
                 'replied' => $count(fn ($x) => $x['replied']), 'rejected' => $count(fn ($x) => $x['kind'] === 'rejection'),
@@ -163,7 +163,7 @@ class RequestFunnel
             }
             $rot = $r['left_rotation'] > 0 ? ", ещё {$r['left_rotation']} ждут 7 дней после прошлого письма с этого ящика" : '';
 
-            $shared = $r['left_shared'] > 0 ? " Из них {$r['left_shared']} нужны сразу многим позициям заявки: в одно письмо все не войдут, остальные — через 7 дней." : '';
+            $shared = $r['left_shared'] > 0 ? " Из них {$r['left_shared']} — общие для многих позиций заявки: в одно письмо войдёт не больше " . (int) ($r['per_letter'] ?? 4) . ", остальные — через 7 дней." : '';
 
             return $out($tone, $lead . "Осталось спросить {$free} — в плане {$r['next']}{$rot}.{$shared}");
         }

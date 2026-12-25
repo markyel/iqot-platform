@@ -20,7 +20,7 @@ class RequestFunnelTest extends TestCase
         $this->assertStringContainsString('ни одного поставщика', $text(['pool' => 0, 'left' => 0]));
         $this->assertStringContainsString('ящик заявки уже писал', $text(['left_rotation' => 1]));
         $this->assertStringContainsString('Осталось спросить 2 — в плане 28.12 07:30 МСК, ещё 1 ждут', $text(['left' => 3, 'left_rotation' => 1]));
-        $this->assertStringContainsString('Из них 1 нужны сразу многим', $text(['left' => 2, 'left_shared' => 1]));
+        $this->assertStringContainsString('Из них 1 — общие для многих', $text(['left' => 2, 'left_shared' => 1]));
         $this->assertStringContainsString('Цель набрана: цен 6 из 4', $text(['priced' => 6, 'sent' => 22]));
         $this->assertStringContainsString('Тип товара не определён', $text(['type' => null]));
         $this->assertStringContainsString('дожим', $text(['left' => 0, 'sent' => 7]));
