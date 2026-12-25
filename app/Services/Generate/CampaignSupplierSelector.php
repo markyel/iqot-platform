@@ -232,6 +232,12 @@ class CampaignSupplierSelector
         });
     }
 
+    /** Типы, куда поставщиков без единого ответа с ценой не пускают (карма-гейт), — для пояснений в админке. @return array<int,int> */
+    public function gatedTypes(array $typeIds): array
+    {
+        return $this->karmaEnabled() ? $this->richProductTypes($this->intList($typeIds)) : [];
+    }
+
     private function karmaEnabled(): bool
     {
         return (bool) config('services.email_pool.karma_gate_enabled', false);

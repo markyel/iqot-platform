@@ -54,6 +54,8 @@ class RequestFunnelTest extends TestCase
         $this->assertSame('не привязан к области', RequestFunnel::outsideReason($s, 1, null));
         $this->assertSame('не привязан к типу товара и области', RequestFunnel::outsideReason($s, null, null));
         $this->assertSame('тип товара исключён по отказам или вручную', RequestFunnel::outsideReason($s, 0, 1));
+        $this->assertStringContainsString('только проверенным', RequestFunnel::outsideReason($s, 1, 1, true));
+        $this->assertSame('не привязан к области', RequestFunnel::outsideReason($s, 1, null, true));
         $s->is_active = 0;
         $this->assertSame('выключен', RequestFunnel::outsideReason($s, 1, 1));
     }

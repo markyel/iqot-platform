@@ -223,7 +223,7 @@ class RequestFunnel
             $replies[$k]['at'] = $m->received_at;
             // Итог осмысленного письма важнее автоответа, пришедшего позже.
             if (trim((string) ($c['summary'] ?? '')) !== '' && (($c['email_type'] ?? '') !== 'auto_reply' || !isset($replies[$k]['text']))) {
-                $replies[$k]['text'] = (string) $c['summary'];
+                $replies[$k]['text'] = trim((string) preg_replace('/\s*\(item_id\s*\d+\)/u', '', (string) $c['summary']));
             }
         }
         $out = [];
@@ -300,6 +300,14 @@ class RequestFunnel
         $typeLinks = $links('supplier_product_types', 'product_type_id');
         $domainLinks = $links('supplier_domains', 'domain_id');
         $byItem = collect($items)->keyBy('id');
+        $trusted = $db->table('supplier_product_types')->whereIn('supplier_id', $sids)->where('is_included', 1)
+            ->where(fn ($q) => $q->whereIn('source', ['manual', 'response_positive'])->orWhere('positive_signals', '>', 0))
+            ->get(['supplier_id', 'product_type_id'])->mapWithKeys(fn ($x) => [$x->supplier_id . '|' . $x->product_type_id => true])->all();
+        $gated = [];
+        foreach ($byItem->pluck('product_type_id')->filter()->unique() as $type) {
+            // По одному, как в подборе: порог «проверенных» считается на тип.
+            $gated[(int) $type] = (new CampaignSupplierSelector())->gatedTypes([(int) $type]) !== [];
+        }
 
         foreach ($rows as $r) {
             $iid = (int) $r->request_item_id;
@@ -313,7 +321,8 @@ class RequestFunnel
             } elseif ($s) {
                 $group = 'outside';
                 $it = $byItem[$iid];
-                $note = self::outsideReason($s, $typeLinks[$sid . '|' . $it->product_type_id] ?? null, $domainLinks[$sid . '|' . $it->domain_id] ?? null);
+                $note = self::outsideReason($s, $typeLinks[$sid . '|' . $it->product_type_id] ?? null, $domainLinks[$sid . '|' . $it->domain_id] ?? null,
+                    ($gated[(int) $it->product_type_id] ?? false) && !isset($trusted[$sid . '|' . $it->product_type_id]));
             } else {
                 [$group, $note] = self::checkGroup($r->check_status, $r->check_reason, (string) $r->updated_at);
             }
@@ -325,7 +334,7 @@ class RequestFunnel
     }
 
     /** Почему известный поставщик, у которого нашёлся товар, не попал в подбор. */
-    public static function outsideReason(object $s, ?int $typeLink, ?int $domainLink): string
+    public static function outsideReason(object $s, ?int $typeLink, ?int $domainLink, bool $gated = false): string
     {
         if ((int) $s->is_active !== 1 || (int) $s->notify_email !== 1) {
             return 'выключен';
@@ -340,7 +349,8 @@ class RequestFunnel
             !$type && !$domain => 'не привязан к типу товара и области',
             !$type => $typeLink === 0 ? 'тип товара исключён по отказам или вручную' : 'не привязан к типу товара',
             !$domain => $domainLink === 0 ? 'область не подтверждена' : 'не привязан к области',
-            default => 'пауза, отписка или запрет домена',
+            $gated && $typeLink === 1 => 'новый: цен ещё не давал, а по этому типу пишем только проверенным',
+            default => 'пауза, отписка или запрет адреса',
         };
     }
 
