@@ -58,6 +58,19 @@ class RequestFunnel
         }
         $names = $db->table('suppliers')->whereIn('id', array_unique(array_merge(...array_values($left))) ?: [0])->get(['id', 'name', 'email'])->keyBy('id');
 
+        // Анонимная заявка: один ящик на всю заявку, а он пишет поставщику раз в неделю и по одной позиции — позиции делят
+        // одних и тех же поставщиков, и за один план каждому достанется только одна из них.
+        $wanted = [];
+        if ($req->send_mode === 'anonymous' && (int) config('services.email_planner.dayplan_max_per_email', 4) === 1) {
+            foreach ($left as $iid => $sids) {
+                if ($req->max_reach || (int) ($priced[$iid] ?? 0) < $target) {
+                    foreach ($sids as $sid) {
+                        $wanted[$sid] = ($wanted[$sid] ?? 0) + 1;
+                    }
+                }
+            }
+        }
+
         $alias = AliasBranch::claimedItemIds();
         $boosted = array_flip(PoolBoost::plannableItemIds());
         $freshSince = now()->subDays(max(1, (int) config('services.email_planner.fresh_days', 7)));
@@ -77,7 +90,8 @@ class RequestFunnel
                 'qty' => $i->quantity, 'unit' => $i->unit ?: 'шт', 'category' => $i->category,
                 'type' => $types[$i->product_type_id] ?? null, 'domain' => $domains[$i->domain_id] ?? null,
                 'pool' => count(array_unique(array_merge($pools[$iid], $emailed[$iid] ?? []))),
-                'left' => count($waiting), 'left_rotation' => count(array_filter($waiting, fn ($w) => $w['rotation'])), 'waiting' => $waiting,
+                'left' => count($waiting), 'left_rotation' => count(array_filter($waiting, fn ($w) => $w['rotation'])),
+                'left_shared' => count(array_filter($waiting, fn ($w) => !$w['rotation'] && ($wanted[$w['id']] ?? 0) > 1)), 'waiting' => $waiting,
                 'sent' => $count(fn ($x) => $x['sent']), 'pending' => $count(fn ($x) => $x['kind'] === 'pending'),
                 'failed' => $count(fn ($x) => in_array($x['kind'], ['error', 'cancelled'], true)),
                 'replied' => $count(fn ($x) => $x['replied']), 'rejected' => $count(fn ($x) => $x['kind'] === 'rejection'),
@@ -140,7 +154,10 @@ class RequestFunnel
             }
             $rot = $r['left_rotation'] > 0 ? ", ещё {$r['left_rotation']} ждут 7 дней после прошлого письма с этого ящика" : '';
 
-            return $out($tone, $lead . "Осталось спросить {$free} — в плане {$r['next']}{$rot}.");
+            $shared = $r['left_shared'] > 0 ? ' ' . ($r['left_shared'] === $free ? 'Их' : "Из них {$r['left_shared']}")
+                . ' делят несколько позиций заявки: ящик заявки пишет поставщику раз в 7 дней и об одной позиции, поэтому письмо может уйти позже.' : '';
+
+            return $out($tone, $lead . "Осталось спросить {$free} — в плане {$r['next']}{$rot}.{$shared}");
         }
         if ($r['boost_round'] >= 2) {
             return $out($tone, $lead . 'Поиск новых поставщиков сделан дважды, больше автоматических попыток нет.');
