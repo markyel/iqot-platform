@@ -226,7 +226,8 @@ class ManageRequestController extends Controller
 
         // Ход по позициям: подбор, письма, ответы. Не посчиталось — страница открывается с простым списком.
         try {
-            $funnel = app(\App\Services\Admin\RequestFunnel::class)->forRequest((int) $id);
+            // Технические заявки мониторинга (тысячи позиций) план дня не ведёт — им простой список.
+            $funnel = ($request['source'] ?? '') === 'monitoring' ? null : app(\App\Services\Admin\RequestFunnel::class)->forRequest((int) $id);
         } catch (\Throwable $e) {
             report($e);
             $funnel = null;
